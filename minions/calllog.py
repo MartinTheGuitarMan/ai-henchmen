@@ -11,6 +11,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from . import ledger
+
 
 def _path() -> Path | None:
     p = os.environ.get("MINION_LOG", "").strip()
@@ -33,6 +35,7 @@ def event(kind: str, **fields) -> None:
 def record(tool: str, sensitive: bool, started: float, text: str, meta: dict | None, error: str | None,
            usage: dict | None = None) -> None:
     p = _path()
+    _ledger(tool, sensitive, started, meta, error, usage)
     if p is None:
         return
     meta = meta or {}
@@ -61,6 +64,16 @@ def record(tool: str, sensitive: bool, started: float, text: str, meta: dict | N
             f.write(json.dumps({k: v for k, v in row.items() if v is not None}) + "\n")
     except OSError:
         pass   # logging must never break a tool call
+
+
+def _ledger(tool, sensitive, started, meta, error, usage) -> None:
+    """Also append the text-free ledger row (no-op when no ledger is configured). Never breaks a call."""
+    if ledger.path() is None:
+        return
+    try:
+        ledger.call_row(tool, sensitive, started, meta, error, usage)
+    except Exception:
+        pass
 
 
 CHARS_PER_TOKEN = 4
@@ -125,6 +138,24 @@ def _confidence(rows: list) -> list | None:
 
 
 def report(days: float = 7.0) -> dict:
+    """The call-log report, as always. When ledger rows exist, a `ledger` key adds what only they carry (workers,
+    why, escalations, check results, cost estimate, notes). With a ledger but no call log, the ledger alone answers."""
+    out = _log_report(days)
+    rows = ledger.read(time.time() - days * 86400)
+    if not rows:
+        return out
+    if out.get("calls", 0) == 0 and "note" in out:
+        out = {"days": days, "calls": sum(1 for r in rows if r["kind"] == "call"),
+               "by_tool": dict(Counter(r["what"] for r in rows if r["kind"] == "call")),
+               "errors": dict(Counter(r["error"] for r in rows if r.get("error"))),
+               "sensitive_share": None}
+        calls = [r for r in rows if r["kind"] == "call"]
+        if calls:
+            out["sensitive_share"] = round(sum(1 for r in calls if r.get("sensitive")) / len(calls), 2)
+    return {**out, "ledger": ledger.summary(rows)}
+
+
+def _log_report(days: float) -> dict:
     p = _path()
     if p is None or not p.is_file():
         return {"log": str(p) if p else None, "calls": 0,
