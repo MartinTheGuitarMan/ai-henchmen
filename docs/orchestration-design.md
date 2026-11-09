@@ -448,6 +448,11 @@ Driven by **code-check failures**, never by a model's opinion of its own answer:
   adds the new fields (3.5) next to them.
 - Written by one function `ledger.row(...)`; rows contain no input text, no labels, no answers. The TLDR for a call
   is built from fields by a fixed template.
+- Analytics fields (decided 2026-11-09): each row also carries `why` (the routing or escalation reason: route entry,
+  quorum miss, check failed, budget) and `cost_est` (tokens times the worker's rate; zero for local). Minion tokens
+  are counted here; tokens of calling Claude sessions are NOT seen by this repo and need a separate source.
+- Query side: `ledger.jsonl` stays the append-only source of truth; a rebuildable SQLite file is derived from it for
+  analytics (see stage 7). Rows stay text-free, so charting them leaks nothing private.
 - Readers: `minion_report` (as today, but computed from ledger rows when present), the weekly eval (pass rates by
   worker and class, `could-have` counts, stale cards), the daily page, and the scheduler (hot-model decision).
 - It replaces `~/Documents/Claude/minions-fit-log.md` hand-written lines: the closing "Minions: ..." line is
@@ -549,8 +554,14 @@ behaviour.
 6. **Sandbox tool.** `code.function` with `MINION_TEST_FAILED`. Needs Martin's OK for the widening first, then its
    own eval (scored set on invented tasks, the invented-entity test, a planted bad output the check must catch).
 
+7. **Analytics.** `ledger report` writes a static daily HTML page from the ledger (who: caller and worker, what: task
+   class, why, where: host and model, when, how: settings and check result, tokens, jobs: state, wait and run time).
+   Then a rebuildable SQLite index and an example Grafana dashboard JSON on invented data (public); the real
+   dashboards live in the private config. Grafana runs on the always-on host. *Gain: usage, failures and idle gaps
+   visible at a glance. Risk: none for calls; it only reads the ledger.* Static page first, Grafana second.
+
 Order is by value and risk: 1-3 fix what failed this week without touching routing; 4-5 change routing only after
-evidence exists; 6 widens capability and waits for a decision.
+evidence exists; 6 widens capability and waits for a decision; 7 only reads the ledger and can start after stage 1.
 
 ## 14. Risks
 
@@ -575,6 +586,13 @@ evidence exists; 6 widens capability and waits for a decision.
   no text. Haiku/Sonnet/top model are reached by the caller, who already holds the text.
 
 ## 15. Open questions for Martin
+
+**Decided by Martin, 2026-11-09 ("Yes, as proposed"):** (2) the queue lives on the always-on host; (3) schema,
+validator and examples are public, the real cards and dashboards stay in the private config; (4) the sandbox tool is
+approved in principle, with the `CLAUDE.md` widening note and its own eval before it ships (stage 6); (5) the server
+only returns `escalate`, agents propose only. Question 1 is settled for analytics: keep `ledger.jsonl` as the
+source and derive a SQLite index for queries. The questions below keep their original numbers; 2-5 are closed.
+
 
 1. **Queue storage:** one-file-per-job directory (proposed) or a single SQLite file? SQLite gives atomic claims and
    queries for free but is a binary state file; the directory is greppable.
