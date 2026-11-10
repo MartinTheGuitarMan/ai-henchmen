@@ -47,7 +47,7 @@ The idea is "strong system, slim model": a small model is fine at reading and re
 - **Schema first, then verify.** Each call asks the backend for schema-constrained JSON, and then checks the reply with `jsonschema`. Whether a backend actually enforces the schema varies, so a reply that is not valid JSON or does not match the schema is an error, not a guess.
 - **No silent fallback.** If the backend is down you get `MINION_DOWN`, also when it drops the connection mid-request (reset, or disconnected without a response); a timeout is `MINION_BACKEND_ERROR`. Nothing is retried on another model. The one exception is a soft failure (a rate limit, or a managed model refused by the quiet gate with `MINION_BUSY`) on a route with a configured `fallback` (see cloud minions).
 - **Untrusted input.** Your text is wrapped in `<data>` tags, a closing `</data>` inside it is neutralised, and the system prompt tells the model never to follow instructions found in the data. This reduces prompt-injection risk. It is not a guarantee, which is why the output schema is checked in code.
-- **Stable error codes:** `MINION_DOWN`, `MINION_BACKEND_ERROR`, `MINION_SCHEMA`, `MINION_BAD_INPUT`, `MINION_BAD_CONFIG`, (v0.2) `MINION_NO_QUORUM`, (v0.3) `MINION_PRIVACY` and `MINION_RATE_LIMITED`, (summarize_url) `MINION_REFUSED_ADDRESS`, (managed models) `MINION_BUSY` and `MINION_LOAD_FAILED`, (extract and summarize) `MINION_EMPTY` and `MINION_NOT_IN_SOURCE`, and (summarize) `MINION_INVENTED` (a kind of `MINION_NOT_IN_SOURCE`) and `MINION_TOO_LONG`. These four are kinds of schema failure.
+- **Stable error codes:** `MINION_DOWN`, `MINION_BACKEND_ERROR`, `MINION_SCHEMA`, `MINION_BAD_INPUT`, `MINION_BAD_CONFIG`, (v0.2) `MINION_NO_QUORUM`, (v0.3) `MINION_PRIVACY` and `MINION_RATE_LIMITED`, (summarize_url) `MINION_REFUSED_ADDRESS`, (managed models) `MINION_BUSY` and `MINION_LOAD_FAILED`, (extract and summarize) `MINION_EMPTY` and `MINION_NOT_IN_SOURCE`, and (summarize) `MINION_INVENTED` (a kind of `MINION_NOT_IN_SOURCE`) and `MINION_TOO_LONG`, and (ledger) `MINION_LEDGER_ROW` (a ledger row broke the closed, text-free schema; never raised to a tool caller). The four value-check codes are kinds of schema failure.
 
 ## Install and run
 
@@ -284,7 +284,7 @@ Measured with Jev as the decision model: 14 attack phrasings written separately 
 
 ## Usage log and report
 
-Set `MINION_LOG` to a file path and every tool call appends one JSON line: tool, whether it was sensitive, text length, latency, which models answered, shortcut or judge use (with the shortcut's confidence and threshold), failovers, rate limits, the error code and the token counts the providers reported, summed over every model call of the tool call (voters, shortcut, judge; left out when a provider gives none; `cloud` marks a call in which a cloud model took part). It never stores the text, the labels or the answer. The `minion_report(days)` tool summarizes the log: calls per tool, p50/p95 latency, how often the shortcut answered and the spread of its confidence, judge calls, failovers, errors, extract and summarize check failures a judge repaired, and which models answered.
+Set `MINION_LOG` to a file path and every tool call appends one JSON line: tool, whether it was sensitive, text length, latency, which models answered, shortcut or judge use (with the shortcut's confidence and threshold), failovers, rate limits, the error code and the token counts the providers reported, summed over every model call of the tool call (voters, shortcut, judge; left out when a provider gives none; `cloud` marks a call in which a cloud model took part). It never stores the text, the labels or the answer. Alongside it a run ledger is appended (see [Run ledger](#run-ledger)). The `minion_report(days)` tool summarizes the log: calls per tool, p50/p95 latency, how often the shortcut answered and the spread of its confidence, judge calls, failovers, errors, extract and summarize check failures a judge repaired, and which models answered.
 
 The report also has a `tokens` block: tokens handled locally and by cloud models (as the providers counted them; older log lines without counts are listed under `calls_without_token_counts`), and `estimated_kept_off_calling_model`. That figure is an **estimate, not a billing figure**. It counts only calls that succeeded, stayed on local models and did not fail over; errored, failed-over and cloud calls count zero. Input side: the logged text length divided by about 4 characters per token (the text the calling model did not have to process). Output side: the completion tokens the local models reported for those calls, quorum and judge calls included. The calling model still pays for passing the text in and reading the answer, so treat the number as an order of magnitude. The report repeats this method in its output.
 
@@ -351,3 +351,17 @@ The same runner is on the command line: `uv run henchmen-agent gemini --repo <pa
 Status: trial. It is not routed by `route_task` until it passes the coding bench as an agent.
 
 The runner pattern is adapted from `clink` in [PAL MCP Server](https://github.com/BeehiveInnovations/pal-mcp-server) (Apache-2.0); see [NOTICE](NOTICE).
+
+## Run ledger
+
+Stage 1 of [docs/orchestration-design.md](docs/orchestration-design.md). One text-free JSON line per tool call, in `ledger.jsonl`: `MINION_LEDGER` (a file path) if set, else next to the `MINION_LOG` file, else off. `MINION_LOG` lines are unchanged. A row has the worker, the models tried, the model it escalated to, the code check result, latency, tokens, `why` (a fixed vocabulary: route, shortcut, quorum miss, check failed, failover, error), `cost_est` (0 for local calls; left out for cloud calls, because no rate table exists yet) and a TLDR built from a fixed template. The only writer is `ledger.row()`, which refuses unknown keys, free text and a hand-written TLDR (`MINION_LEDGER_ROW`). `minion_report` adds a `ledger` section when rows exist.
+
+For a step done without a minion, record the kind of step only (no private text), then print the closing line from the rows:
+
+```bash
+python -m minions.ledger note --what summarize_note --could-have summarize
+python -m minions.ledger note --what move_files --no-fit needs_shell
+python -m minions.ledger fit --since <unix time>      # Minions: used ...; could have done ...; no fit: ...
+```
+
+This adds no MCP tool, so the tool table is unchanged.
