@@ -1,0 +1,1 @@
+{"variant": "think_off", "task": "slugify", "secs": 4, "done": "stop", "tokens": 59, "content_len": 168, "think_len": 0, "failure": null, "code": "import re\n\ndef slugify(text):\n    text = text.lower()\n    text = re.sub(r'[^\\w\\s-]', '-', text)\n    text = text.strip('-')\n    return text if text else \"\"\n"}

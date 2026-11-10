@@ -203,4 +203,22 @@ def test_grade_unleases_on_failure(results, monkeypatch):
     monkeypatch.setattr(bl, "check_sandbox", bad)
     with pytest.raises(bl.Fail):
         bl.grade_stage(args(None), results, jsonl, vm)
-    assert seen == ["up", "lease", "unlease"]
+    assert seen == ["up", "lease", "unlease", "down"]
+
+
+def test_vm_cmd_runs_on_the_docker_host_over_ssh(tmp_path, monkeypatch):
+    """With --docker-host, vm.sh must run on that host (not locally) and the lease pid is a remote one."""
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        out = "4242\n" if "echo $!" in cmd[-1] else ""
+        return bl.subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(bl.subprocess, "run", fake_run)
+    vm = bl.make_vm_cmd(args(tmp_path, docker_host="mini"))
+    vm("up"); vm("lease"); vm("unlease")
+    assert all(c[0] == "ssh" and "mini" in c for c in calls)
+    assert any("scripts/vm.sh up" in c[-1] for c in calls)
+    assert any("scripts/vm.sh lease 4242" in c[-1] for c in calls)
+    assert any("scripts/vm.sh unlease 4242" in c[-1] and "kill 4242" in c[-1] for c in calls)

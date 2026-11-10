@@ -26,7 +26,7 @@ Drop `--dry-run` to run. Dry run prints the plan and touches nothing.
    skipped; the file is only ever appended to. An existing `DONE` marker means nothing is done.
 5. **Watchdog**: a task with no result row for `--stall-min` (30) while Ollama holds no model is a stall; any task
    is stopped at `--ceiling-min` (120). Exit 5.
-6. **Grade**: `vm.sh up`, `vm.sh lease`, sandbox check, `grade.py`, `vm.sh unlease` (always). Skipped if the
+6. **Grade**: `vm.sh up`, `vm.sh lease`, sandbox check, `grade.py`, `vm.sh unlease` then `vm.sh down` (always; down is lease-aware). Skipped if the
    `.graded` file already has content. `--no-grade` skips it.
 7. **DONE marker**, then `launchctl remove <label>` as the last step, also after a failure, because a job from
    `launchctl submit` restarts when it exits.
@@ -36,5 +36,5 @@ non-zero. Exit codes: 2 preflight, 3 memory timeout, 4 smoke, 5 stall or failed 
 
 ## Not verified
 Tested with fakes only (`tests/test_bench_launcher.py`). Not run against a live Ollama, Docker, `vm.sh` or launchd.
-Over `--docker-host`, the lease is taken with the launcher's own pid by a local `vm.sh`; a `vm.sh` that lives on
-another machine is not supported.
+With `--docker-host`, `vm.sh` runs on that host over ssh (a first live run showed that running it locally started the
+laptop's own VM), and the lease is held by a `sleep` process on that host and released with `unlease` at the end.

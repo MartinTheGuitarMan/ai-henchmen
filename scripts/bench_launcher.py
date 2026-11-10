@@ -258,7 +258,32 @@ def probe_stage(args, results: Path, jsonl: Path, ids: list[str], run=run_task) 
 
 # ---------------------------------------------------------------- grading
 def make_vm_cmd(args):
+    """vm.sh runner. With --docker-host the VM lives on that machine, so vm.sh runs there over ssh (running it
+    locally would start the wrong machine's VM). The lease is held by a `sleep` process on that host, because a
+    lease is a pid and a local pid means nothing there."""
     script = os.path.expanduser(args.vm_script)
+    if args.docker_host:
+        host = args.docker_host
+        remote_dir = "~/Code/skylink-station"
+        holder = {"pid": None}
+        def rvm(action: str) -> subprocess.CompletedProcess:
+            pre = f"cd {remote_dir} && export PATH=$PATH:/opt/homebrew/bin && "
+            if action == "lease":
+                r = subprocess.run(["ssh", "-o", "BatchMode=yes", host, "nohup sleep 14400 >/dev/null 2>&1 & echo $!"],
+                                   capture_output=True, text=True, timeout=60)
+                if r.returncode != 0 or not r.stdout.strip().isdigit():
+                    return r
+                holder["pid"] = r.stdout.strip()
+                cmd = pre + f"scripts/vm.sh lease {holder['pid']}"
+            elif action == "unlease":
+                if not holder["pid"]:
+                    return subprocess.CompletedProcess([], 0, "", "")
+                cmd = pre + f"scripts/vm.sh unlease {holder['pid']}; kill {holder['pid']}"
+                holder["pid"] = None
+            else:
+                cmd = pre + f"scripts/vm.sh {action}"
+            return subprocess.run(["ssh", "-o", "BatchMode=yes", host, cmd], capture_output=True, text=True, timeout=600)
+        return rvm
     if not os.path.isfile(script):
         return None
     def vm(action: str) -> subprocess.CompletedProcess:
@@ -290,6 +315,7 @@ def grade_stage(args, results: Path, jsonl: Path, vm_cmd) -> None:
         raise e
     finally:
         vm_cmd("unlease")
+        vm_cmd("down")      # lease-aware: stays up if another job still holds a lease
 
 
 def unload_model(args) -> None:
