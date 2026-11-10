@@ -49,3 +49,17 @@ Process note: the first overnight grading ran with Docker down on the Mini and s
 ## Speculative decoding (Ollama 0.40.15)
 It is on by default for Gemma 4 MLX: the Mini server log prints "speculative decode stats" per request (acceptance 0.64-0.77, up to 5 drafted tokens, about 2.7-3.1 accepted per step on code). `draft_num_predict` (API option) changed neither speed nor output on the Air 12B (19-22 tok/s for 0, 3 and 6; same answer hashes), so it is not the switch. No off switch found yet; an A/B needs one.
 The Mini speculative run timed out (900 s socket timeout) and the Air 26B speculative run stalled under memory pressure (swap 12 GB, 6% free): the 26B plus flash attention and q8 KV needs 25 GB loaded. Not measured. Speeds with the matched settings (about 20 tok/s Air 12B, about 11 tok/s Mini 12B) are below earlier figures; the cause is unknown.
+
+## Qwen3.8-27B (byteshape IQ3_XXS 2.88 bpw) bench, criteria set 2026-11-09 before the run
+TLDR: testing whether a 27B model squeezed to 9.9 GB can solve the same 25 code tasks on the Mini, because RAM kept blocking bigger models; criteria below are fixed before any result.
+- Model `hf.co/byteshape/Qwen3.8-27B-GGUF:IQ3_XXS-2.88bpw` via Mini Ollama, thinking off, temperature 0, 6000 tokens, same 25 tasks and grader as the Gemma runs.
+- Pass: at least 21/25 (matches Gemma 12B) with no empty answers and no memory trouble on the Mini. Interesting: 19-20/25 if it solves a task both Gemma sizes fail (cx_expression, cx_ini_parser). Fail: under 19/25 or any empty-answer pattern.
+- Also record tokens/s. One model loaded at a time, Colima VM only for grading.
+
+## Qwen3.8-27B recheck with the model's own settings, criteria set 2026-11-10 before the run
+TLDR: rerunning the 7 tasks Qwen failed with the page's recommended instruct sampling (temperature 0.7, top_p 0.8, top_k 20, presence penalty 1.5, thinking off), because the first run used Gemma settings at temperature 0 and may have understated the model; one sample per task, so a single flip is noise.
+- Tasks: slugify, parse_csv_line, compare_versions, re_dates_in_text, cx_expression, cx_ini_parser, cx_template (the union of the Air and Mini failures).
+- Pass (worth a second look, e.g. the 3.84 bpw file): at least 4 of the 7 now pass. Same as before: 0-2 of 7. In between (3): inconclusive. Also record tokens/s and any empty answer.
+- Air only, thinking-on run (16k cap, variant `qwen_think`) is a separate night job and is not part of this run.
+
+Result (2026-11-10): Qwen3.8-27B IQ3_XXS with its own instruct sampling, 7 earlier failures: 2 of 7 pass (compare_versions, re_dates_in_text), 7.9 tok/s on the Air. By the criteria above that is "same as before" (0-2 of 7): the sampling settings did not explain the low score. cx_expression gave no code; the other four still fail. Thinking-on and the 3.84 bpw file remain untested. Process note: the grading VM must be started on the Mini (`ssh mini` then `vm.sh up`), not by running `vm.sh` on the Air; the first grading attempt failed loudly through `sb.check()` and was redone.

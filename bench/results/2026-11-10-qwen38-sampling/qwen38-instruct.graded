@@ -1,0 +1,7 @@
+qwen_instruct slugify 25 s 193 tok stop -> wrong_answer 5/7
+qwen_instruct parse_csv_line 28 s 275 tok stop -> wrong_answer 2/8
+qwen_instruct compare_versions 72 s 661 tok stop -> ok 7/7
+qwen_instruct re_dates_in_text 9 s 69 tok stop -> ok 8/8
+qwen_instruct cx_expression 165 s 1419 tok stop -> no code
+qwen_instruct cx_ini_parser 139 s 1070 tok stop -> wrong_answer 13/22
+qwen_instruct cx_template 271 s 1930 tok stop -> wrong_answer 8/24
