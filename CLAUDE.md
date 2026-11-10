@@ -20,6 +20,8 @@ The minion side is an MCP server that gives narrow jobs (classify, extract, summ
 - `agents/gemini_cli.py`: the `gemini_agent` tool. Runs Gemini CLI headless in a throwaway clone (`agents/isolation.py`), parses `-o json`, returns a patch. `agents/policies/gemini-agent.toml` is the CLI policy; `agents/prompts/` holds the role prompts; `agents/config.py` reads `~/.config/minions/agents.json`. Tests: `tests/test_agents.py` with `tests/fake_gemini.py`, never the real CLI.
 - `tests/`: unit tests against `fake_backend.py` (`test_tools.py`, `test_v02.py`). `scripts/smoke.py` and `scripts/live_v02.py`: checks against live backends.
 
+- `scripts/bench_launcher.py`: runs a code-bench probe + sandbox grading as one safe background job (preflight, memory guard, smoke test, resume, watchdog, VM lease, self-removing launchd label). Use it instead of ad-hoc shell scripts for bench runs; see `docs/bench-launcher.md`. Tests: `tests/test_bench_launcher.py` (fakes only).
+
 ## Commands
 ```bash
 uv sync                                   # keep uv.lock in sync with pyproject.toml
