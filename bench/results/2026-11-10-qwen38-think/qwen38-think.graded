@@ -1,0 +1,7 @@
+qwen_think slugify 2661 s 16000 tok length -> no code
+qwen_think parse_csv_line 2718 s 16000 tok length -> no code
+qwen_think compare_versions 1048 s 6249 tok stop -> ok 7/7
+qwen_think re_dates_in_text 2713 s 16000 tok length -> no code
+qwen_think cx_expression 2712 s 16000 tok length -> no code
+qwen_think cx_ini_parser 2722 s 16000 tok length -> no code
+qwen_think cx_template 2734 s 16000 tok length -> no code
