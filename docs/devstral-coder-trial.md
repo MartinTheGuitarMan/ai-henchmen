@@ -29,3 +29,6 @@ wants to use it as a coder in ai-henchmen; the criteria below are fixed before a
 ## Not in this trial
 - Agentic use (Devstral driving its own tool loop). That is an agent, so it needs its own guards and eval under the
   repo's agent rules; decide after this trial.
+
+## Result, Stage A (2026-11-11, night run 2026-11-10)
+Devstral Small 2 24B (Ollama q4_K_M), one shot, 25 tasks, Air: **14 of 25** (by the fixed criteria: fail, under 19). Solved none of cx_expression, cx_ini_parser, cx_ttl_cache, cx_template; also missed parse_duration, slugify, parse_csv_line, toposort, flatten_dict. Output was short (250 to 1600 tokens per task, all finish=stop), so this is not a length problem: the model answers fast and wrong on this set. Stage B (retry loop) is not run, as set in the criteria. Files: `bench/results/2026-11-10-devstral/`.
