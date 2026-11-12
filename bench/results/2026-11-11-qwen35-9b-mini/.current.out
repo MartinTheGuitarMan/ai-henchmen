@@ -1,0 +1,1 @@
+{"variant": "qwen_instruct", "task": "cx_template", "secs": 463, "done": "length", "tokens": 6000, "content_len": 27856, "think_len": 0, "failure": "truncated", "code": null}

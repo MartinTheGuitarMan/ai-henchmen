@@ -26,3 +26,6 @@ Gemma 4 12B thinking off 21 of 25; Gemma 4 26B 19; Qwen3.8-27B IQ3_XXS 18 to 19;
 - Also recorded: tokens per second, seconds per task, any empty answer or `finish=length`. "Good but slow" if more than 3 times Gemma 12B's time per task at a passing score.
 - A model that cannot be loaded (memory) is recorded as "does not fit", not as a failure of the model.
 - Agentic use (tool calling, repo edits) is out of scope here.
+
+## Verdicts (2026-11-12)
+qwen2.5-coder 14b 11/25 FAIL. qwen2.5-coder 7b 6/25 FAIL. qwen3-coder:30b 15/25 FAIL (`cx_expression` 7/31, `cx_ini_parser` 13/22). The follow-up models (gpt-oss:20b 23/25 PASS, qwen3.5:9b 11/25 FAIL) are in `gptoss-qwen35-trial.md`.
