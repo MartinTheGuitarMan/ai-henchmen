@@ -47,7 +47,7 @@ The idea is "strong system, slim model": a small model is fine at reading and re
 - **Schema first, then verify.** Each call asks the backend for schema-constrained JSON, and then checks the reply with `jsonschema`. Whether a backend actually enforces the schema varies, so a reply that is not valid JSON or does not match the schema is an error, not a guess.
 - **No silent fallback.** If the backend is down you get `MINION_DOWN`, also when it drops the connection mid-request (reset, or disconnected without a response); a timeout is `MINION_BACKEND_ERROR`. Nothing is retried on another model. The one exception is a soft failure (a rate limit, or a managed model refused by the quiet gate with `MINION_BUSY`) on a route with a configured `fallback` (see cloud minions).
 - **Untrusted input.** Your text is wrapped in `<data>` tags, a closing `</data>` inside it is neutralised, and the system prompt tells the model never to follow instructions found in the data. This reduces prompt-injection risk. It is not a guarantee, which is why the output schema is checked in code.
-- **Stable error codes:** `MINION_DOWN`, `MINION_BACKEND_ERROR`, `MINION_SCHEMA`, `MINION_BAD_INPUT`, `MINION_BAD_CONFIG`, (v0.2) `MINION_NO_QUORUM`, (v0.3) `MINION_PRIVACY` and `MINION_RATE_LIMITED`, (summarize_url) `MINION_REFUSED_ADDRESS`, (managed models) `MINION_BUSY` and `MINION_LOAD_FAILED`, (extract and summarize) `MINION_EMPTY` and `MINION_NOT_IN_SOURCE`, and (summarize) `MINION_INVENTED` (a kind of `MINION_NOT_IN_SOURCE`) and `MINION_TOO_LONG`, and (ledger) `MINION_LEDGER_ROW` (a ledger row broke the closed, text-free schema; never raised to a tool caller). The four value-check codes are kinds of schema failure.
+- **Stable error codes:** `MINION_DOWN`, `MINION_BACKEND_ERROR`, `MINION_SCHEMA`, `MINION_BAD_INPUT`, `MINION_BAD_CONFIG`, (v0.2) `MINION_NO_QUORUM`, (v0.3) `MINION_PRIVACY` and `MINION_RATE_LIMITED`, (summarize_url) `MINION_REFUSED_ADDRESS`, (managed models) `MINION_BUSY` and `MINION_LOAD_FAILED`, (extract and summarize) `MINION_EMPTY` and `MINION_NOT_IN_SOURCE`, and (summarize) `MINION_INVENTED` (a kind of `MINION_NOT_IN_SOURCE`) and `MINION_TOO_LONG`, and (escalation ladder) `MINION_BUDGET` (a level budget was used up; counted as a failed check, never raised to a tool caller on its own), and (ledger) `MINION_LEDGER_ROW` (a ledger row broke the closed, text-free schema; never raised to a tool caller). The four value-check codes are kinds of schema failure.
 
 ## Install and run
 
@@ -365,3 +365,13 @@ python -m minions.ledger fit --since <unix time>      # Minions: used ...; could
 ```
 
 This adds no MCP tool, so the tool table is unchanged.
+
+## Escalation ladder (opt-in)
+
+Set `MINION_ESCALATION` (inline JSON or a file path) to turn it on for `classify`, `extract`, `summarize`, `tag`,
+`translate` and `score`. Two code-check failures at a level move up one (`failures_per_level`); local levels are
+`minion` then `judge`. When they are used up and the step is not sensitive, the tool returns
+`{"escalate": "haiku"|"sonnet"|"top_model", "reason": "MINION_CODE x2", "attempts": [...]}` instead of an answer; the
+calling session applies it (see `skills/escalate/SKILL.md`). Sensitive steps stop with `[ladder: privacy]`; hard and
+soft failures are never escalated. Policy keys: `failures_per_level`, `ladder`, `budgets`, `total`. Criteria:
+`docs/escalation-criteria.md`.
