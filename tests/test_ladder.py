@@ -161,6 +161,9 @@ def test_policy_from_env(monkeypatch, tmp_path):
 
 
 # ---------- tool-level tests with the fake backend ----------
+JUDGE_REQUESTS = 4   # two judge-level attempts, each a reasoning call plus its one internal retry
+MAIN_MESSAGE = ("MINION_NOT_IN_SOURCE: j: reasoning model failed validation after one retry: MINION_NOT_IN_SOURCE: "
+                "required field 'carrier' 'Hippo Freight' is not in the source")
 SECRET = "SECRET-ZEBRA-4471"
 ORDER = f"Order 5521 ships on 2026-11-03 to Malmö. Internal note: {SECRET}."
 SCHEMA = {"type": "object", "properties": {"order": {"type": "string"}, "carrier": {"type": "string"}},
@@ -198,7 +201,7 @@ def test_e2e_always_failing_minion_climbs_exactly_as_configured(fake, led):
     assert [a["level"] for a in out["attempts"]] == ["minion", "minion", "judge", "judge"]
     models = [b["model"] for _, b in fake.requests]
     assert models.count("f1") == 4            # one fast call per attempt, four attempts
-    assert models.count("j") >= 2             # the judge level repaired (and retried inside reasoning.run) twice
+    assert models.count("j") == JUDGE_REQUESTS   # two judge attempts, each a reasoning call plus one internal retry
     r = [x for x in rows(led) if x.get("rung")]
     # one row per attempt, then one terminal row that records the move up
     assert [x["rung"] for x in r] == ["minion", "minion", "judge", "judge", "judge"]
@@ -285,3 +288,89 @@ def test_composites_never_return_an_escalate_dict(fake, led):
     out = tools.classify_batch(with_judge(fake), [{"id": "a", "text": "text one"}, {"id": "b", "text": "text two"}], ["billing", "tech"],
                                sensitive=False)
     assert all("escalate" not in r for r in out["results"]) and out["failed"] == 2
+
+
+# ---------- review fixes (2026-11-15) ----------
+def test_tag_with_no_label_is_a_valid_answer_not_a_failure(fake, led):
+    fake.dynamic = lambda body: json.dumps({"labels": []})
+    out = tools.tag(with_judge(fake), "Nothing relevant here.", ["billing", "tech"], max_labels=2, sensitive=False)
+    assert out == {"labels": []}
+    assert len(fake.requests) == 1
+
+
+OPT = {"type": "object", "properties": {"carrier": {"type": "string"}}}   # optional only
+
+
+def test_extract_with_only_optional_fields_none_in_source_is_valid(fake, led):
+    fake.dynamic = lambda body: json.dumps({"carrier": ""})
+    out = tools.extract(with_judge(fake), ORDER, OPT, sensitive=False)
+    assert "escalate" not in out and len(fake.requests) == 1
+
+
+def test_empty_summary_still_counts_as_failure(fake, led):
+    fake.dynamic = lambda body: json.dumps({"summary": ""})
+    out = tools.summarize(with_judge(fake), ORDER, max_words=20, sensitive=False)
+    assert "escalate" in out
+
+
+def test_ladder_without_a_local_level_is_refused():
+    from minions.errors import BadConfig
+    for lad in (["haiku"], ["sonnet", "top_model"]):
+        with pytest.raises(BadConfig):
+            Policy.from_dict({"ladder": lad})
+
+
+def test_judge_only_ladder_on_a_route_without_judge_is_exhausted_not_escalated():
+    policy = Policy.from_dict({"ladder": ["judge", "haiku"]})
+    with pytest.raises(Exception) as ei:
+        run({}, policy=policy, has_judge=False)
+    assert ei.value.ladder == "escalation_exhausted" and ei.value.code == "MINION_BUDGET"
+
+
+def test_sensitive_no_local_level_run_is_exhausted_and_logs_no_wrapped_rung(monkeypatch, tmp_path):
+    monkeypatch.setenv("MINION_LEDGER", str(tmp_path / "l.jsonl"))
+    policy = Policy.from_dict({"ladder": ["judge", "haiku"]})
+    with pytest.raises(Exception) as ei:
+        climb(policy, "classify", lambda l: (_ for _ in ()).throw(AssertionError("must not run")),
+              sensitive=True, has_judge=False)
+    assert ei.value.ladder == "escalation_exhausted"
+    row = rows(tmp_path / "l.jsonl")[0]
+    assert row["why"] == "escalation_exhausted" and "rung" not in row
+
+
+def test_e2e_judge_request_count_is_exact(fake, led):
+    fake.dynamic = lambda body: INVENTED
+    tools.extract(with_judge(fake), ORDER, SCHEMA, sensitive=False)
+    models = [b["model"] for _, b in fake.requests]
+    assert models.count("f1") == 4 and models.count("j") == JUDGE_REQUESTS
+
+
+def test_sensitive_error_message_carries_no_source_text(fake, led):
+    fake.dynamic = lambda body: INVENTED
+    with pytest.raises(NotInSource) as ei:
+        tools.extract(with_judge(fake), ORDER, SCHEMA, sensitive=True)
+    assert SECRET not in str(ei.value) and "Malm" not in str(ei.value) and "2026-11-03" not in str(ei.value)
+    assert SECRET not in led.read_text()
+
+
+def test_default_error_message_is_exactly_the_old_one(fake, monkeypatch):
+    monkeypatch.delenv("MINION_ESCALATION", raising=False)
+    fake.dynamic = lambda body: INVENTED
+    with pytest.raises(NotInSource) as ei:
+        tools.extract(with_judge(fake), ORDER, SCHEMA, sensitive=False)
+    # the message main produces for the same call (captured from main before the ladder existed)
+    assert str(ei.value) == MAIN_MESSAGE
+
+
+def test_summarize_url_and_tag_batch_never_return_escalate(fake, led, monkeypatch):
+    from minions import fetch
+    monkeypatch.setattr(fetch, "fetch", lambda url: (url, "text/plain", b"Order 5521 ships to Malmo."))
+    monkeypatch.setattr(fetch, "page_text", lambda c, r: r.decode())
+    fake.dynamic = lambda body: json.dumps({"summary": "It ships in 9931 boxes."})
+    with pytest.raises(SchemaError):
+        tools.summarize_url(with_judge(fake), "https://example.com/a", sensitive=False)
+    fake.dynamic = lambda body: "not json"
+    r = Roster.from_dict({"models": {"f1": {"backend": "lmstudio", "base_url": fake.url, "model": "f1", "timeout": 5}},
+                          "routes": {"tag": {"fast": ["f1"]}}})
+    out = tools.tag_batch(r, [{"id": "a", "text": "x"}], ["billing", "tech"], max_labels=2, sensitive=False)
+    assert "escalate" not in json.dumps(out) and out["failed"] == 1

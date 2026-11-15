@@ -70,6 +70,9 @@ class Policy:
         ladder = tuple(raw.get("ladder", DEFAULT_LADDER))
         if not ladder or any(l not in DEFAULT_LADDER for l in ladder) or len(set(ladder)) != len(ladder):
             raise BadConfig(f"ladder must be unique levels from {list(DEFAULT_LADDER)}")
+        if not any(l in LOCAL for l in ladder):
+            raise BadConfig("ladder needs at least one local level (minion or judge): the server can only count "
+                            "failures at levels it runs")
         if ladder != tuple(sorted(ladder, key=DEFAULT_LADDER.index)):
             raise BadConfig("ladder levels must keep the order minion, judge, haiku, sonnet, top_model "
                             "(no cloud level before a local one)")
@@ -114,7 +117,8 @@ def _mark(e: MinionError, reason: str) -> MinionError:
 
 
 def check_not_empty(out) -> None:
-    """An answer whose values are all empty is not an answer."""
+    """An answer whose values are all empty is not an answer (skipped where empty is a valid answer: tag with no
+    label that applies, extract with no required field)."""
     vals = list(out.values()) if isinstance(out, dict) else [out]
     if not any(v not in ("", None, [], {}) for v in vals):
         raise EmptyValue("the answer is empty")
@@ -130,7 +134,7 @@ def _log(tool, sensitive, rung, ok, code, why, started, used, escalated_to=None)
 
 
 def climb(policy: Policy, tool: str, attempt, *, sensitive: bool, has_judge: bool, usage=None,
-          clock=time.monotonic) -> tuple:
+          clock=time.monotonic, allow_empty: bool = False) -> tuple:
     """attempt(level) -> (out, meta) for a local level, or raises. usage() -> tokens used so far (default 0).
     Returns ("ok", out, meta) or ("escalate", result_dict, None). Raises the last failure, marked
     `[ladder: privacy]` or `[ladder: escalation_exhausted]`, when the ladder cannot go on."""
@@ -144,14 +148,16 @@ def climb(policy: Policy, tool: str, attempt, *, sensitive: bool, has_judge: boo
     def over_total() -> bool:
         return (clock() - t_start >= policy.total["seconds"] or usage() - k_start >= policy.total["tokens"])
 
-    def stop(reason: str, rung: str):
+    def stop(reason: str, rung: str | None):
         _log(tool, sensitive, rung, False, last.code if last else None, reason, 0, 0)
-        raise _mark(last or BudgetExceeded("the ladder total budget is used up"),
+        raise _mark(last or BudgetExceeded("no local level could run" if not attempts else "the ladder total budget is used up"),
                     "privacy" if reason == "privacy_stop" else reason)
 
     for level in levels:
         if level in CLOUD:
-            code = attempts[-1]["error"] if attempts else "MINION_BUDGET"
+            if not attempts:   # no local level ran (none configured, or the judge level was skipped): nothing was checked
+                stop("escalation_exhausted", None)
+            code = attempts[-1]["error"]
             n = sum(1 for a in attempts if a["level"] == levels[levels.index(level) - 1]) or 1
             if sensitive:
                 stop("privacy_stop", levels[levels.index(level) - 1])
@@ -175,7 +181,8 @@ def climb(policy: Policy, tool: str, attempt, *, sensitive: bool, has_judge: boo
             t0, k0 = clock(), usage()
             try:
                 out, meta = attempt(level)
-                check_not_empty(out)
+                if not allow_empty:
+                    check_not_empty(out)
             except COUNTED as e:
                 err = e
             else:
@@ -190,4 +197,4 @@ def climb(policy: Policy, tool: str, attempt, *, sensitive: bool, has_judge: boo
             attempts.append({"level": level, "error": err.code})
             _log(tool, sensitive, level, False, err.code, "check_failed", dt, dk)
     # ran out of configured levels without a cloud level to name
-    stop("escalation_exhausted", levels[-1])
+    stop("escalation_exhausted", levels[-1] if levels else None)

@@ -29,7 +29,7 @@ def read_text_file(cfg, path: str) -> str:
 
 
 def _go(cfg, tool, build, text, name, labels=None, sensitive=True, descriptions=None, after=None, check=None,
-        repair=None, repair_on=Invented, use_ladder=False) -> dict:
+        repair=None, repair_on=Invented, use_ladder=False, allow_empty=False) -> dict:
     """after(out, meta) -> out: a check that runs inside the same log line and token tally as the call.
     check(obj): a per-reply check the router treats as part of the schema (see router.run).
     repair(e) -> build: on MINION_INVENTED (or repair_on, a SchemaError subclass: check_claims retries every schema failure, invalid JSON included), one more run with a task that names the terms to drop. The new reply goes
@@ -59,7 +59,7 @@ def _go(cfg, tool, build, text, name, labels=None, sensitive=True, descriptions=
             has_judge = router._gate(roster.route(tool), tool, sensitive).judge is not None
             usage = lambda: (lambda s: (s.get("prompt_tokens") or 0) + (s.get("completion_tokens") or 0))(tally.summary())
             state, out, meta = ladder.climb(policy, tool, lambda lvl: attempt(lvl == "judge"), sensitive=sensitive,
-                                            has_judge=has_judge, usage=usage)
+                                            has_judge=has_judge, usage=usage, allow_empty=allow_empty)
             if state == "escalate":
                 calllog.record(tool, sensitive, started, text, None, out["attempts"][-1]["error"], tally.summary())
                 return out
@@ -145,7 +145,7 @@ def extract(cfg, text: str, schema: dict, hint: str = "", sensitive: bool = True
         return {**out, "_unverified": unverified} if unverified else out
 
     return _go(cfg, "extract", lambda order=None: (task, schema), text, "extraction", None, sensitive, after=after,
-               check=check, use_ladder=True)
+               check=check, use_ladder=True, allow_empty=not schema.get("required"))
 
 
 def summarize(cfg, text: str, max_words: int = 100, sensitive: bool = True, tool: str = "summarize") -> dict:
@@ -204,7 +204,7 @@ def tag(cfg, text: str, labels: list[str], max_labels: int = 3, hint: str = "", 
             "Pick none if none applies." + (f" {hint}" if hint else ""))
     cfg = _routed(cfg, "tag")
     return _go(cfg, "tag", lambda order=None: (task, schema), text, "tags", None, sensitive, check=_check_unique_labels,
-               use_ladder=True)
+               use_ladder=True, allow_empty=True)   # no label applying is a valid answer
 
 
 MAX_BATCH = 50          # items per batch call

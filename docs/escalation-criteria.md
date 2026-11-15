@@ -81,4 +81,21 @@ changes, per-card budgets from the registry (policy-level budgets only, for now)
 
 ## Amendments
 
-(none yet)
+### 2026-11-15, after the Opus review (branch review, three defects)
+
+- **Rule 1 (counted failures), empty answer.** An empty answer counts only where empty is not a valid answer. `tag`
+  (no label applies) and `extract` with no required field are exempt, because the tools define empty as a legitimate
+  result. Reason: the first build turned valid empty answers into failures and climbed the ladder for nothing.
+- **Validation (new, extends G).** A ladder with no local level (`minion` or `judge`) is refused with
+  `MINION_BAD_CONFIG`. At run time, if no local level can run (a judge-only ladder on a route without a judge), the
+  ladder ends with `escalation_exhausted` and never returns `escalate`: nothing was checked, so there is nothing to
+  escalate on. `MINION_BUDGET` reaches a tool caller only in that case, marked `[ladder: escalation_exhausted]`.
+- **Rule 3 (result shape), mixed error codes.** `reason` is the code of the *last* counted failure plus the number of
+  counted failures at the last local level (`MINION_EMPTY x2`); `attempts` lists every attempt with its own code, so
+  mixed codes stay visible there. Decided, not changed.
+- **Caller convention (rule 10).** A sensitive step is never done by a cloud Claude session either: stop and tell the
+  human, or retry the minion call locally. The do-not-escalate list also names `MINION_BAD_CONFIG` and `MINION_PRIVACY`.
+- **Tightened tests.** E now asserts the exact judge request count (4: two judge attempts, each a reasoning call plus
+  its one internal retry). F compares the error message with the one main produces for the same call. Added: planted
+  secret in a sensitive error message, `summarize_url` and `tag_batch` under a policy.
+
