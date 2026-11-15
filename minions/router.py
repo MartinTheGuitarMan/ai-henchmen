@@ -49,13 +49,16 @@ def _gate(route, tool: str, sensitive: bool):
 
 
 def run(roster: Roster, tool: str, build, text: str, name: str, labels: list | None = None,
-        sensitive: bool = True, descriptions: dict | None = None, check=None) -> tuple[dict, dict]:
+        sensitive: bool = True, descriptions: dict | None = None, check=None,
+        use_judge: bool = True) -> tuple[dict, dict]:
     """build(order) -> (task, schema); order is a label ordering (voting tools only) or None.
     check(obj) may raise a SchemaError for a schema-valid reply (extract's value check); the fast model's answer
     then counts as a schema failure and the judge's repair must pass it too.
     sensitive=True (the default) keeps the call on local models. For a voting tool, labels are the values
     voted on (the classify labels, or the grounded verdicts)."""
     route = _gate(roster.route(tool), tool, sensitive)
+    if not use_judge:   # the escalation ladder's first level: no judge
+        route = replace(route, judge=None)
     task, schema = build(None)
 
     # Each run is (model, label order). Small models are position-biased, so label order is varied:
