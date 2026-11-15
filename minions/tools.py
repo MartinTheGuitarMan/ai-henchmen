@@ -9,7 +9,7 @@ import jsonschema
 
 import time
 
-from . import calllog, engine, fetch, gitdiff, lifecycle, manage, privacy, ratelimit, router, tokens, values
+from . import calllog, engine, fetch, gitdiff, ladder, lifecycle, manage, privacy, ratelimit, router, tokens, values
 from .config import ASK, Roster
 from .errors import (BadConfig, BadInput, Busy, Invented, MinionDown, MinionError, NoQuorum, NotInSource, PrivacyRefused,
                      RateLimited, SchemaError)
@@ -29,25 +29,42 @@ def read_text_file(cfg, path: str) -> str:
 
 
 def _go(cfg, tool, build, text, name, labels=None, sensitive=True, descriptions=None, after=None, check=None,
-        repair=None, repair_on=Invented) -> dict:
+        repair=None, repair_on=Invented, use_ladder=False, allow_empty=False) -> dict:
     """after(out, meta) -> out: a check that runs inside the same log line and token tally as the call.
     check(obj): a per-reply check the router treats as part of the schema (see router.run).
     repair(e) -> build: on MINION_INVENTED (or repair_on, a SchemaError subclass: check_claims retries every schema failure, invalid JSON included), one more run with a task that names the terms to drop. The new reply goes
-    through the same check; if it fails again, its error is raised. The log line shows MINION_INVENTED as repaired."""
+    through the same check; if it fails again, its error is raised. The log line shows MINION_INVENTED as repaired.
+    use_ladder: with an escalation policy set (MINION_ESCALATION), count code-check failures per level and return an
+    `escalate` result instead of raising (minions/ladder.py). Off by default and for composite tools."""
     roster = Roster.coerce(cfg)
     started = time.time()
     tally = tokens.start()
-    try:
+
+    def attempt(use_judge=True):
         try:
-            out, meta = router.run(roster, tool, build, text, name, labels, sensitive, descriptions, check)
+            out, meta = router.run(roster, tool, build, text, name, labels, sensitive, descriptions, check, use_judge)
         except repair_on as e:
             if repair is None:
                 raise
-            out, meta = router.run(roster, tool, repair(e), text, name, labels, sensitive, descriptions, check)
+            out, meta = router.run(roster, tool, repair(e), text, name, labels, sensitive, descriptions, check, use_judge)
             meta["check_failures"] = [*(meta.get("check_failures") or []), e.code]
             meta["retry_repaired"] = True
         if after is not None:
             out = after(out, meta)
+        return out, meta
+
+    policy = ladder.active() if use_ladder else None
+    try:
+        if policy is not None:
+            has_judge = router._gate(roster.route(tool), tool, sensitive).judge is not None
+            usage = lambda: (lambda s: (s.get("prompt_tokens") or 0) + (s.get("completion_tokens") or 0))(tally.summary())
+            state, out, meta = ladder.climb(policy, tool, lambda lvl: attempt(lvl == "judge"), sensitive=sensitive,
+                                            has_judge=has_judge, usage=usage, allow_empty=allow_empty)
+            if state == "escalate":
+                calllog.record(tool, sensitive, started, text, None, out["attempts"][-1]["error"], tally.summary())
+                return out
+        else:
+            out, meta = attempt()
     except MinionError as e:
         calllog.record(tool, sensitive, started, text, None, e.code, tally.summary())
         raise
@@ -94,7 +111,8 @@ def classify(cfg, text: str, labels: list[str], hint: str = "", sensitive: bool 
     _check_text(text)
     _check_classify_args(labels, descriptions)
     build = classify_build(labels, hint, descriptions)
-    return _go(cfg, "classify", build, text, "classification", list(labels), sensitive, descriptions)
+    return _go(cfg, "classify", build, text, "classification", list(labels), sensitive, descriptions,
+               use_ladder=True)
 
 
 def classify_build(labels: list[str], hint: str = "", descriptions: dict | None = None):
@@ -127,7 +145,7 @@ def extract(cfg, text: str, schema: dict, hint: str = "", sensitive: bool = True
         return {**out, "_unverified": unverified} if unverified else out
 
     return _go(cfg, "extract", lambda order=None: (task, schema), text, "extraction", None, sensitive, after=after,
-               check=check)
+               check=check, use_ladder=True, allow_empty=not schema.get("required"))
 
 
 def summarize(cfg, text: str, max_words: int = 100, sensitive: bool = True, tool: str = "summarize") -> dict:
@@ -145,7 +163,7 @@ def summarize(cfg, text: str, max_words: int = 100, sensitive: bool = True, tool
         return lambda order=None: (again, schema)
 
     return _go(cfg, tool, lambda order=None: (task, schema), text, "summary", None, sensitive,
-               check=values.make_summary_check(text, max_words), repair=repair)
+               check=values.make_summary_check(text, max_words), repair=repair, use_ladder=True)
 
 
 URL_TEXT_CHARS = 8000   # as CHUNK_CHARS: a page longer than this is summarized from its start, and says so
@@ -162,7 +180,8 @@ def summarize_url(cfg, url: str, max_words: int = 100, sensitive: bool = True) -
     if not text.strip():
         raise BadInput("the page has no readable text")
     truncated = len(text) > URL_TEXT_CHARS
-    out = summarize(cfg, text[:URL_TEXT_CHARS], max_words, sensitive, tool="summarize_url")
+    with ladder.suspended():
+        out = summarize(cfg, text[:URL_TEXT_CHARS], max_words, sensitive, tool="summarize_url")
     return {**out, "url": final, "truncated": truncated}
 
 
@@ -184,7 +203,8 @@ def tag(cfg, text: str, labels: list[str], max_labels: int = 3, hint: str = "", 
     task = (f"Pick every label that clearly applies to the data, at most {max_labels}, from: {', '.join(labels)}. "
             "Pick none if none applies." + (f" {hint}" if hint else ""))
     cfg = _routed(cfg, "tag")
-    return _go(cfg, "tag", lambda order=None: (task, schema), text, "tags", None, sensitive, check=_check_unique_labels)
+    return _go(cfg, "tag", lambda order=None: (task, schema), text, "tags", None, sensitive, check=_check_unique_labels,
+               use_ladder=True, allow_empty=True)   # no label applying is a valid answer
 
 
 MAX_BATCH = 50          # items per batch call
@@ -270,6 +290,11 @@ def _error(e: MinionError, prefix: str = "") -> dict:
 def _batch(items: list, one) -> dict:
     """one(text) -> result for each item, one after another (rate limits and model swaps stay as for single
     calls). An item's error is reported with that item; an error in BATCH_STOP also marks the rest not attempted."""
+    with ladder.suspended():
+        return _batch_inner(items, one)
+
+
+def _batch_inner(items: list, one) -> dict:
     results, stop = [], None
     for iid, text in items:
         if stop is not None:
@@ -798,7 +823,7 @@ def score(cfg, text: str, criterion: str, hint: str = "", sensitive: bool = True
             raise NotInSource(f"the quote {obj['quote'][:60]!r} is not in the text", str(obj)[:200])
 
     return _go(Roster.coerce(cfg), "score", lambda order=None: (scoring.task(criterion.strip()) + (f" {hint}" if hint else ""),
-                                                               scoring.SCHEMA), text, "score", None, sensitive, check=check)
+                                                               scoring.SCHEMA), text, "score", None, sensitive, check=check, use_ladder=True)
 
 
 def translate(cfg, text: str, target: str = "en", hint: str = "", sensitive: bool = True) -> dict:
@@ -812,4 +837,4 @@ def translate(cfg, text: str, target: str = "en", hint: str = "", sensitive: boo
     if len(text) > 6000:
         raise BadInput("text is limited to 6000 characters; translate it in parts")
     return _go(Roster.coerce(cfg), "translate", lambda order=None: (tr.task(target) + (f" {hint}" if hint else ""), tr.SCHEMA),
-               text, "translation", None, sensitive, check=tr.make_check(text))
+               text, "translation", None, sensitive, check=tr.make_check(text), use_ladder=True)

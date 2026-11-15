@@ -84,3 +84,9 @@ class RefusedAddress(MinionError):
     """summarize_url: the url's host is local, internal, private or otherwise not a public address (also checked
     after every redirect). Nothing was fetched from it."""
     code = "MINION_REFUSED_ADDRESS"
+
+
+class BudgetExceeded(MinionError):
+    """Escalation ladder: a level's time or token budget was already used up, so the attempt counts as a failure
+    without calling a model. Counted by the ladder like a failed code check."""
+    code = "MINION_BUDGET"

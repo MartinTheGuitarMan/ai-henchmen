@@ -36,10 +36,14 @@ WHY = {
     "check_failed": "a code check failed",
     "failover": "a model was rate limited or busy",
     "error": "the call failed",
+    "budget": "a level budget was used up",
+    "escalated": "the ladder moved up a level",
+    "privacy_stop": "a private step may not go to a cloud model",
+    "escalation_exhausted": "the ladder budget ran out",
 }
 _ROW_KEYS = {"ts", "id", "kind", "what", "task_class", "sensitive", "worker", "host", "card", "tried",
              "escalated_to", "check", "latency_s", "tokens", "tok_s", "why", "cost_est", "could_have", "no_fit",
-             "error", "cloud", "tldr"}
+             "error", "cloud", "rung", "tldr"}
 _REQUIRED = {"ts", "id", "kind", "what", "tldr"}
 
 
@@ -77,11 +81,15 @@ def make_tldr(r: dict) -> str:
         return f"Did {r['what']} without a minion, because {because}; {outcome}."
     where = "on a cloud model" if r.get("cloud") else "locally"
     who = r.get("worker") or "no model"
+    if r.get("rung"):
+        who = f"the {r['rung']} level"
     if r.get("sensitive"):
         where += " (private input)"
     because = WHY.get(r.get("why") or "route", WHY["route"])
     chk = r.get("check") or {}
-    if r.get("error"):
+    if r.get("rung") and r.get("escalated_to") and not chk.get("passed"):
+        outcome = f"the code check failed and the ladder moved up to {r['escalated_to']}"
+    elif r.get("error"):
         outcome = f"failed with {r['error']}"
     elif chk.get("passed"):
         outcome = "the code check passed" if not chk.get("kind") else f"the code check passed after {chk['kind']} was repaired"
@@ -103,7 +111,7 @@ def validate(r: dict) -> dict:
     if r["kind"] not in KINDS:
         raise LedgerRowError(f"kind must be one of {KINDS}")
     for k in ("id", "what", "task_class", "worker", "host", "card", "escalated_to", "could_have", "no_fit",
-              "error"):
+              "error", "rung"):
         if r.get(k) is not None:
             _ident(r[k], k)
     if r.get("why") is not None and r["why"] not in WHY:
@@ -144,7 +152,7 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
         escalated_to: str | None = None, check: dict | None = None, latency_s: float | None = None,
         tokens: dict | None = None, why: str | None = None, cost_est: float | None = None,
         could_have: str | None = None, no_fit: str | None = None, error: str | None = None,
-        cloud: bool | None = None, ts: float | None = None, write: bool = True) -> dict:
+        cloud: bool | None = None, rung: str | None = None, ts: float | None = None, write: bool = True) -> dict:
     """The one writer. Builds the id, the tok/s and the TLDR, validates, appends. Returns the row (even when the
     ledger is off or the write fails: logging must never break a caller)."""
     comp = (tokens or {}).get("completion")
@@ -154,7 +162,7 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
          "latency_s": latency_s, "tokens": tokens,
          "tok_s": round(comp / latency_s, 1) if comp and latency_s else None,
          "why": why, "cost_est": cost_est, "could_have": could_have, "no_fit": no_fit, "error": error,
-         "cloud": cloud}
+         "cloud": cloud, "rung": rung}
     r = {k: v for k, v in r.items() if v is not None}
     r["tldr"] = make_tldr(r)
     validate(r)
