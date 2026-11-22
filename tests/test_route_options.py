@@ -262,3 +262,11 @@ def test_estimates_within_factor_two_of_the_real_ledger():
         if t is None or not t[0] / 2 <= r["latency_s"] <= 2 * t[1]:
             bad.append((r["what"], r["worker"], r["latency_s"], t))
     assert not bad, bad
+
+
+def test_fetch_prior_uses_the_fetch_hard_cap_and_adds_to_the_model_prior():
+    from minions import fetch
+    assert P.FETCH_PRIOR["summarize_url"][1] == fetch.TIMEOUT_S
+    p50, p95, basis = ro.per_call_time([], "summarize_url", "air-qwen")
+    assert (p50, p95) == (1.9 + 5.0, 2.6 + 15.0) and "low confidence" in basis
+    assert ro.per_call_time([], "summarize", "air-qwen")[2] == "trial"

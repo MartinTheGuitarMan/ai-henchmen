@@ -88,7 +88,11 @@ def per_call_time(rows: list, kind: str, model: str, before: float | None = None
         return got[0], got[1], f"ledger n={got[2]}"
     base = P.PRIOR_ALIAS.get(kind, kind)   # summarize_url borrows summarize's prior, as its route does
     if (model, base) in P.LATENCY:
-        return (*P.LATENCY[(model, base)], "trial" if base == kind else f"trial ({base})")
+        p50, p95 = P.LATENCY[(model, base)]
+        if kind in P.FETCH_PRIOR:   # a fetching kind: page fetch time plus the borrowed model time (the ledger has no phase split)
+            f50, f95 = P.FETCH_PRIOR[kind]
+            return p50 + f50, p95 + f95, f"trial ({base}) + fetch prior, low confidence"
+        return p50, p95, "trial" if base == kind else f"trial ({base})"
     return None
 
 

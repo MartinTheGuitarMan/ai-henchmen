@@ -89,3 +89,19 @@ TLDR: criterion (d) is amended and subagent lanes for `personal` steps are confi
 | summarize_url on air-qwen | 14.5 s | 0.95 to 5.2 s | **no** |
 
 **(d) still not met (3 of 5).** The borrowed `summarize` prior covers only the model call; `summarize_url` also fetches a page, which took most of the 14 to 33 s. Per the owner's instruction nothing else was changed, so the branch stays **unmerged**. A fix needs one more decision, for example a fetch allowance for `summarize_url` or leaving the URL tools out of (d); then a re-run.
+
+## Third reading of (d), estimator fixed (2026-11-22)
+
+TLDR: the estimator now adds a page-fetch component for `summarize_url`, because Martin said "Yes, fix the estimator and re-run" (fix the estimator, not the bar); criterion (d) is unchanged from the amendment above (band [p50/2, 2 x p95]).
+
+The ledger records only the total latency of a call, not the time before the model call, so a ledger-derived fetch time is not available. The estimate is therefore the borrowed `summarize` model prior plus a stated fetch prior (`FETCH_PRIOR` in `route_priors.py`): p95 = 15 s, the fetch code's own hard cap (`fetch.TIMEOUT_S`, a test keeps the two equal), p50 = 5 s (an assumption). Basis is printed as "trial (summarize) + fetch prior, low confidence". With 5 or more `summarize_url` ledger rows the ledger total is used instead.
+
+| call | recorded | estimate p50 / p95 | band | met |
+|---|---|---|---|---|
+| find_sensitive (the 3 of the 5 recorded calls) | 8.3 to 9.5 s | 3.4 / 7.0 to 7.9 (ledger n=313 to 318) | about 1.7 to 15.8 s | yes, all |
+| summarize_url | 32.7 s | 6.9 / 17.6 | 3.5 to 35.2 s | yes |
+| summarize_url | 14.5 s | 6.9 / 17.6 | 3.5 to 35.2 s | yes |
+
+The same five calls as in the first reading (three `find_sensitive`, two `summarize_url`) all fall inside their bands, and so do the eight most recent calls checked. The fetch p50 of 5 s is an assumption chosen as a round number below the cap, not fitted to these calls; it is flagged low confidence in the output and should be replaced by measured fetch times once the ledger records the phases.
+
+(d) is **met** under the amended rule. All other criteria are as in the results table.

@@ -20,6 +20,10 @@ LATENCY: dict = {
     ("typesafe-jev", "classify"): (0.2, 0.2), ("groq-gptoss20b", "classify"): (0.4, 0.5),
 }
 PRIOR_ALIAS = {"summarize_url": "summarize"}   # a tool that shares another tool's route shares its prior
+# Fetching kinds add the time to fetch a page. The ledger records only the total, not the time before the model
+# call, so this is a stated prior (low confidence): p95 is the fetch code's hard cap (fetch.TIMEOUT_S, tested to
+# match), p50 an assumption.
+FETCH_PRIOR = {"summarize_url": (5.0, 15.0)}
 ADEQUATE_QUALITY = 80.0
 REFERENCE_MODEL = "air-qwen"   # an unmeasured local model is assumed to be this much slower (assumption)
 UNMEASURED_SLOWDOWN = 1.5
