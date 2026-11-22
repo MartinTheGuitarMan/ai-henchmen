@@ -40,6 +40,10 @@ NIGHT_PARALLEL, NIGHT_SPEEDUP = 2, 1.6
 CLOUD_LANES = {"classify": ("typesafe-jev", "groq-gptoss20b")}
 # cents per call. Jev is an upper bound (the trial capped it at 1 cent); Groq's free tier bills nothing.
 CLOUD_COST_CENTS = {"typesafe-jev": 1.0, "groq-gptoss20b": 0.0}
+# The price per Jev call is not reported by the provider; the trial only shows 34 calls cost under 1 USD, which
+# does not support anything below this upper bound. A measured price in the ledger (cost_est) replaces it.
+ESTIMATED_PRICE = ("typesafe-jev",)
+PROBE_TIMEOUT_S = 1.5
 CLOUD_LIST_PRICE_NOTE = {"groq-gptoss20b": "free tier (list price about 0.02 cents a call)"}
 JEV_CREDIT_CENTS = 1800.0
 
@@ -58,6 +62,7 @@ CONTEXTS = {"interactive": "now", "scheduled": "whenever", "background": "whenev
 BUDGET_S = {"now": 120.0, "today": 3600.0, "whenever": None}
 COST_CAP_CENTS = {"now": 100.0, "today": 20.0, "whenever": 0.0}
 MAX_ITEMS = 100000
+TIE_BAND = 1.25   # for `now`: lanes within this factor of the fastest count as tied; the cheaper wins
 SPLIT_MIN_ITEMS = 8
 SPLIT_MIN_GAIN = 1.25
 MIN_LEDGER_ROWS = 5

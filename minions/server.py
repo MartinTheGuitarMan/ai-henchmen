@@ -160,7 +160,7 @@ def route_options(kind: str, n_items: int = 1, sensitive: bool = True, urgency: 
     background = whenever); with neither the answer says ask the owner. hard=true adds Opus as an option. Advice only:
     no model is called and nothing is started. One ledger row per decision."""
     return route_options_mod.route_options(Roster.from_env(), kind, n_items, sensitive, urgency or None, hard,
-                                           context or None, source_path, privacy_class)
+                                           context or None, source_path, privacy_class, probe=True)
 
 
 @mcp.tool()
