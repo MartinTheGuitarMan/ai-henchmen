@@ -105,3 +105,24 @@ The ledger records only the total latency of a call, not the time before the mod
 The same five calls as in the first reading (three `find_sensitive`, two `summarize_url`) all fall inside their bands, and so do the eight most recent calls checked. The fetch p50 of 5 s is an assumption chosen as a round number below the cap, not fitted to these calls; it is flagged low confidence in the output and should be replaced by measured fetch times once the ledger records the phases.
 
 (d) is **met** under the amended rule. All other criteria are as in the results table.
+
+## Tuning round 1 (2026-11-22)
+
+TLDR: five changes after the first live calls, because Martin said "Yes, send them to the build session"; no pre-set criterion (a to e) changed, and one earlier reading was corrected.
+
+**Correction.** The results table above says criterion (a) was "40 of 40". The run actually printed 39 of 40: `hard extract restricted` expected the Air and got the Mini (the hard branch took the fastest local lane, and the unmeasured Mini wins on load time). Criterion (a) was met either way (39 is at least 27), but the figure was wrong. Fixed here: the hard branch now prefers the lane with measured quality.
+
+1. **`now` picks the fastest adequate worker.** Among adequate lanes that fit the 120 s budget and the cost cap, the fastest wins, and lanes within 1.25 times of the fastest count as tied, so the cheaper one wins. If none fits, the fastest adequate lane is picked and a warning says it is over the cost cap and to confirm. `today` and `whenever` are unchanged. Expected picks of six existing scenarios changed because of this owner-directed rule (the local lane's load time of 25 s makes Haiku faster for small `now` jobs: extract 1, ask 1, ask 5, grounded 40, interactive context; and private classify 300 now goes to the Air, which is faster than Haiku's 370 s). Six new scenarios added (46 in all); all 46 match.
+2. **Free `groq-gptoss20b` is always among the ranked options** for public classify (pick plus at most two more, and the trial's cloud lanes are always shown).
+3. **Jev price.** The trial does not support anything below 1 cent a call (34 calls "under 1 USD" only bounds it at about 2.9 cents; the 1 cent figure came from the call cap). So 1 cent stays as an upper bound, now printed as "up to about N cents (estimate)" with basis "estimate: upper bound, the provider reports no price per call". A measured price replaces it when the ledger holds at least 5 Jev rows with a positive `cost_est` (basis "ledger"). If the TypeSafe balance shows a real figure, it can be put in `route_priors.CLOUD_COST_CENTS`.
+4. **Subagent timings from the ledger.** `ledger.py` rows gain `n_items`, and `ledger note --what extract --worker agent:haiku --latency 30 --items 60` records a subagent step. With at least 5 such rows for a lane and kind, its per-item time comes from them (basis "ledger n=5 (subagent)"); without them the assumption flag stays.
+5. **Machine state probe.** `route_options` (as the MCP tool) asks each machine's Ollama `/api/ps` on the roster's own base_url, one read-only request per machine, 1.5 s timeout, in parallel; LM Studio is never probed. A resident model gets no load time. A machine that does not answer keeps the "state unknown" warning and is not marked unreachable.
+
+### Amendment to tuning point 3 (2026-11-22), replaces the 1 cent bound and the 0.1 cent estimate
+
+TLDR: hosted Jev is now priced per input token at the real price, because Martin gave it (0.042 USD per million input tokens, output free, "owner, 2026-11-22"); no criterion changed.
+
+- Cost = input tokens x 0.042 / 1,000,000 USD, one constant (`JEV_USD_PER_MILLION_INPUT_TOKENS`, source `JEV_PRICE_SOURCE`) in `route_priors.py`. The price is not flagged as an estimate any more; only the token count is: about 4 characters per token, 2000 characters (500 tokens) per item by default (`avg_chars` sets it), or the mean prompt tokens of at least 5 Jev ledger rows. A 500-token call is about 0.002 cents and 200 of them about 0.42 cents.
+- Credit check: about 18 USD is about 430 million input tokens; a job beyond the credit is blocked.
+- A job whose whole cost is under 1 cent (`NEGLIGIBLE_CENTS`) counts as free when picking for `today` and `whenever`, so for public classify hosted Jev is the pick under every urgency (still never on sensitive text); a job large enough to cost real money (for example 100000 items) goes to the free `groq-gptoss20b` lane under `whenever`. Six scenario expectations changed because of this (five moved from Groq to Jev, one added); all 47 match.
+- Jev can serve only classify, grounded and `route_task` in this code (`Config.serves`: a decision model returns typed labels), and the trial measured it on classify only, so `extract` and `score` get no Jev lane. Only classify is routed to it.

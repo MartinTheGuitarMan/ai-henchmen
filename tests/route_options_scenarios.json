@@ -21,13 +21,14 @@
  },
  {
   "name": "public classify 30 today",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 30,
    "sensitive": false,
    "urgency": "today"
-  }
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
  },
  {
   "name": "public classify 500 whenever",
@@ -41,13 +42,14 @@
  },
  {
   "name": "public classify 1 today",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 1,
    "sensitive": false,
    "urgency": "today"
-  }
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
  },
  {
   "name": "private classify 30 now",
@@ -60,21 +62,23 @@
  },
  {
   "name": "private classify 300 now",
-  "expect": "agent:haiku",
+  "expect": "air",
   "args": {
    "kind": "classify",
    "n_items": 300,
    "urgency": "now"
-  }
+  },
+  "note": "amended 2026-11-22: now picks the fastest adequate worker"
  },
  {
   "name": "extract 1 now",
-  "expect": "air",
+  "expect": "agent:haiku",
   "args": {
    "kind": "extract",
    "n_items": 1,
    "urgency": "now"
-  }
+  },
+  "note": "amended 2026-11-22: now picks the fastest adequate worker"
  },
  {
   "name": "extract 100 now",
@@ -132,30 +136,33 @@
  },
  {
   "name": "ask 1 now",
-  "expect": "air",
+  "expect": "agent:haiku",
   "args": {
    "kind": "ask",
    "n_items": 1,
    "urgency": "now"
-  }
+  },
+  "note": "amended 2026-11-22: now picks the fastest adequate worker"
  },
  {
   "name": "ask 5 now",
-  "expect": "air",
+  "expect": "agent:haiku",
   "args": {
    "kind": "ask",
    "n_items": 5,
    "urgency": "now"
-  }
+  },
+  "note": "amended 2026-11-22: now picks the fastest adequate worker"
  },
  {
   "name": "grounded 40 now",
-  "expect": "air",
+  "expect": "agent:haiku",
   "args": {
    "kind": "grounded",
    "n_items": 40,
    "urgency": "now"
-  }
+  },
+  "note": "amended 2026-11-22: now picks the fastest adequate worker"
  },
  {
   "name": "public grounded 100 now",
@@ -346,12 +353,13 @@
  },
  {
   "name": "context interactive",
-  "expect": "air",
+  "expect": "agent:haiku",
   "args": {
    "kind": "extract",
    "n_items": 1,
    "context": "interactive"
-  }
+  },
+  "note": "amended 2026-11-22: now picks the fastest adequate worker"
  },
  {
   "name": "context scheduled",
@@ -372,14 +380,15 @@
  },
  {
   "name": "night public classify",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 2,
    "sensitive": false,
    "urgency": "whenever"
   },
-  "at": "2026-11-22T23:30:00"
+  "at": "2026-11-22T23:30:00",
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
  },
  {
   "name": "extract 1000 now",
@@ -400,5 +409,76 @@
    "sensitive": false,
    "urgency": "now"
   }
+ },
+ {
+  "name": "tune A public classify 200 now",
+  "expect": "cloud:typesafe-jev",
+  "args": {
+   "kind": "classify",
+   "n_items": 200,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "tune public classify 100 now",
+  "expect": "cloud:typesafe-jev",
+  "args": {
+   "kind": "classify",
+   "n_items": 100,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "tune private extract 300 now",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "extract",
+   "n_items": 300,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "tune private summarize 20 whenever",
+  "expect": "air",
+  "args": {
+   "kind": "summarize",
+   "n_items": 20,
+   "urgency": "whenever"
+  }
+ },
+ {
+  "name": "tune public classify 200 today",
+  "expect": "cloud:typesafe-jev",
+  "args": {
+   "kind": "classify",
+   "n_items": 200,
+   "sensitive": false,
+   "urgency": "today"
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
+ },
+ {
+  "name": "tune public classify 200 whenever",
+  "expect": "cloud:typesafe-jev",
+  "args": {
+   "kind": "classify",
+   "n_items": 200,
+   "sensitive": false,
+   "urgency": "whenever"
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
+ },
+ {
+  "name": "tune public classify 100000 whenever huge",
+  "expect": "cloud:groq-gptoss20b",
+  "args": {
+   "kind": "classify",
+   "n_items": 100000,
+   "sensitive": false,
+   "urgency": "whenever"
+  },
+  "note": "over the negligible-cost line, the free lane takes it"
  }
 ]

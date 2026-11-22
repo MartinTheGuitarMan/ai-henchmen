@@ -76,7 +76,7 @@ def test_scenarios_match_expected_picks(tmp_path, monkeypatch):
         got = run(sc["args"], sc.get("roster", "full"), machines=sc.get("state"), at=at)["pick"]
         if got != sc["expect"]:
             wrong.append((sc["name"], sc["expect"], got))
-    print("mismatches:", wrong)
+    print("mismatches:", wrong, len(SCEN))
     assert len(SCEN) - len(wrong) >= 27, wrong
 
 
@@ -270,3 +270,101 @@ def test_fetch_prior_uses_the_fetch_hard_cap_and_adds_to_the_model_prior():
     p50, p95, basis = ro.per_call_time([], "summarize_url", "air-qwen")
     assert (p50, p95) == (1.9 + 5.0, 2.6 + 15.0) and "low confidence" in basis
     assert ro.per_call_time([], "summarize", "air-qwen")[2] == "trial"
+
+
+# ---- tuning round 1 (2026-11-22) ----
+def test_now_picks_the_fastest_adequate_worker_not_the_cheapest():
+    a = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"})
+    assert a["pick"] == "cloud:typesafe-jev" and not any("cost cap" in w for w in a["warnings"])
+    assert a["options"][0]["time"]["p50_seconds"] < next(o for o in a["options"] if o["lane"] == "agent:haiku")["time"]["p50_seconds"] \
+        if any(o["lane"] == "agent:haiku" for o in a["options"]) else True
+    b = run({"kind": "extract", "n_items": 100, "urgency": "now"})
+    assert b["pick"] == "agent:haiku"
+    for u in ("today", "whenever"):                       # Jev costs a fraction of a cent: the default lane for public classify
+        assert run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": u})["pick"] == "cloud:typesafe-jev"
+    big = run({"kind": "classify", "n_items": 100000, "sensitive": False, "urgency": "whenever"})
+    assert big["pick"] == "cloud:groq-gptoss20b"          # a job that would cost real money goes to the free lane
+
+
+def test_a_near_tie_goes_to_the_cheaper_worker():
+    out = run({"kind": "classify", "n_items": 30, "urgency": "now"})   # air 43 s vs Haiku 46 s: tied, air is free
+    assert out["pick"] == "air"
+
+
+def test_free_groq_lane_is_listed_among_the_options():
+    for urgency in P.URGENCIES:
+        out = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": urgency})
+        assert "cloud:groq-gptoss20b" in [o["lane"] for o in out["options"]] and len(out["options"]) <= 3
+    private = run({"kind": "classify", "n_items": 200, "urgency": "now"})
+    assert not any(o["where"] == "cloud" for o in private["options"])
+
+
+def test_jev_cost_is_per_input_token_with_an_estimated_token_count():
+    out = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"})
+    jev = out["options"][0]
+    assert jev["lane"] == "cloud:typesafe-jev" and abs(jev["cost"]["cents"] - 200 * 500 * 0.042 / 1e6 * 100) < 0.01   # about 0.42
+    assert "owner, 2026-11-22" in jev["cost"]["basis"] and "tokens estimate" in jev["cost"]["basis"]
+    assert jev["cost"]["text"] == "about 0.42 cents"
+    one = run({"kind": "classify", "n_items": 1, "sensitive": False, "urgency": "now"})["options"][0]["cost"]
+    assert one["text"] == "about 0.0021 cents"
+    rows = [{"kind": "call", "what": "classify", "worker": "typesafe-jev", "latency_s": 0.2, "tokens": {"prompt": 1000, "completion": 3},
+             "check": {"passed": True}, "ts": i} for i in range(6)]
+    out = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"}, ledger_rows=rows)
+    assert "tokens from ledger n=6" in out["options"][0]["cost"]["basis"] and abs(out["options"][0]["cost"]["cents"] - 0.84) < 0.01
+    long = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now", "avg_chars": 8000})
+    assert abs(long["options"][0]["cost"]["cents"] - 1.68) < 0.01
+
+
+def test_subagent_timings_come_from_the_ledger_when_rows_exist(tmp_path, monkeypatch):
+    rows = [{"kind": "note", "what": "extract", "worker": "agent:haiku", "latency_s": 50.0, "n_items": 100, "ts": i}
+            for i in range(5)]
+    assert ro.ledger_latency(rows, "extract", "agent:haiku")[:2] == (0.5, 0.5)
+    out = run({"kind": "extract", "n_items": 100, "urgency": "now"}, ledger_rows=rows)
+    haiku = next(o for o in out["options"] if o["lane"] == "agent:haiku")
+    assert haiku["time"]["basis"].startswith("ledger n=5") and haiku["time"]["per_call_p50"] == 0.5
+    plain = run({"kind": "extract", "n_items": 100, "urgency": "now"})
+    assert next(o for o in plain["options"] if o["lane"] == "agent:haiku")["time"]["basis"] == "assumption"
+    monkeypatch.setenv("MINION_LEDGER", str(tmp_path / "l.jsonl"))
+    n = ledger.note("extract", worker="agent:haiku", latency_s=30.0, n_items=60)   # the way a session records it
+    assert n["n_items"] == 60 and n["worker"] == "agent:haiku"
+    with pytest.raises(ledger.LedgerRowError):
+        ledger.note("extract", worker="agent:haiku", n_items="many")
+    assert ledger.main(["note", "--what", "extract", "--worker", "agent:haiku", "--latency", "12", "--items", "20"]) == 0
+
+
+def test_probe_reads_loaded_models_and_falls_back_to_a_warning():
+    r = roster()
+    seen = []
+
+    def get(url):
+        seen.append(url)
+        return {"models": [{"name": "q", "size": 5 * 1024 ** 3}]} if ":11436" in url else None   # the Air answers, the Mini does not
+    state = ro.probe_machines(r, http_get=get)
+    assert state == {"air": {"reachable": True, "busy": False, "loaded": ["air-qwen"]}}
+    assert sorted(seen) == ["http://127.0.0.1:11436/api/ps", "http://127.0.0.1:11437/api/ps"]   # roster urls, no LM Studio
+    out = ro.route_options(r, "extract", 1, urgency="now", at=DAY, ledger_rows=[], record=False, machines=state)
+    air = next(o for o in out["options"] if o["lane"] == "air")
+    assert air["time"]["load_seconds"] == 0.0 and out["pick"] == "air"      # resident: no load time, free and fastest
+    assert any("mini unknown" in w for w in out["warnings"]) and not any("air unknown" in w for w in out["warnings"])
+
+
+def test_probe_failure_everywhere_keeps_the_old_warning():
+    r = roster()
+    assert ro.probe_machines(r, http_get=lambda url: None) == {}
+    out = ro.route_options(r, "extract", 1, urgency="now", at=DAY, ledger_rows=[], record=False, machines={})
+    assert any("air unknown" in w for w in out["warnings"])
+
+
+def test_hard_restricted_prefers_the_measured_local_lane():
+    out = run({"kind": "extract", "n_items": 1, "urgency": "now", "hard": True, "privacy_class": "restricted"})
+    assert out["pick"] == "air"
+
+
+def test_jev_price_is_one_constant_and_never_on_sensitive_text(monkeypatch):
+    assert P.JEV_USD_PER_MILLION_INPUT_TOKENS == 0.042 and P.JEV_PRICE_SOURCE == "owner, 2026-11-22"
+    monkeypatch.setattr(P, "JEV_USD_PER_MILLION_INPUT_TOKENS", 42.0)   # a thousand times dearer: one change moves every estimate
+    out = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"})
+    assert out["options"][0]["cost"]["cents"] > 100
+    for u in P.URGENCIES:
+        priv = run({"kind": "classify", "n_items": 200, "urgency": u})
+        assert not any(o["where"] == "cloud" for o in priv["options"])
