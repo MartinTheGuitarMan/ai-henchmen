@@ -40,11 +40,18 @@ def check_route(obj: dict) -> None:
         raise SchemaError(f"confidence is not a number in 0..1: {c!r}", str(obj)[:200])
 
 
-def decide(route: str | None, confidence: float | None, min_confidence: float = MIN_CONFIDENCE) -> tuple[str, str | None]:
+def decide(route: str | None, confidence: float | None, min_confidence: float = MIN_CONFIDENCE,
+           p_choice: float | None = None, min_probability: float | None = None) -> tuple[str, str | None]:
     """The escalation rule, in code: a missing or invalid route, a missing confidence or one below the threshold
-    all return SAFE_ROUTE. Returns (final route, reason it went up or None)."""
+    all return SAFE_ROUTE. Returns (final route, reason it went up or None).
+    With `min_probability` set, probabilities[route] (`p_choice`) is compared instead and confidence is ignored;
+    a missing or malformed p_choice returns SAFE_ROUTE ("no_probability"). Unset: behaviour is unchanged."""
     if route not in ROUTES:
         return SAFE_ROUTE, "invalid_route"
+    if min_probability is not None:
+        if isinstance(p_choice, bool) or not isinstance(p_choice, (int, float)) or not 0 <= p_choice <= 1:
+            return SAFE_ROUTE, "no_probability"
+        return (SAFE_ROUTE, "low_probability") if p_choice < min_probability else (route, None)
     if confidence is None:
         return SAFE_ROUTE, "no_confidence"
     if confidence < min_confidence:
@@ -52,26 +59,31 @@ def decide(route: str | None, confidence: float | None, min_confidence: float = 
     return route, None
 
 
-def route_task(cfg, task: str, sensitive: bool = True, min_confidence: float = MIN_CONFIDENCE) -> dict:
-    """-> {"route", "confidence", "model_route", "escalated", "reason", "model"}. `route` is the final advice."""
+def route_task(cfg, task: str, sensitive: bool = True, min_confidence: float = MIN_CONFIDENCE,
+               min_probability: float | None = None) -> dict:
+    """-> {"route", "confidence", "p_choice", "model_route", "escalated", "reason", "model"}. `route` is the final advice."""
     if not isinstance(task, str) or not task.strip():
         raise BadInput("task must be a non-empty string")
     if len(task) > MAX_TASK_CHARS:
         raise BadInput(f"task is {len(task)} characters, limit is {MAX_TASK_CHARS}")
     if not isinstance(min_confidence, (int, float)) or isinstance(min_confidence, bool) or not 0 < min_confidence <= 1:
         raise BadInput("min_confidence must be a number in (0, 1]")
+    if min_probability is not None and (isinstance(min_probability, bool) or not isinstance(min_probability, (int, float))
+                                        or not 0 < min_probability <= 1):
+        raise BadInput("min_probability must be a number in (0, 1]")
     from .config import Roster
     roster = Roster.coerce(cfg)
     if "route_task" not in roster.routes:
         raise BadInput('no model in the roster serves "route_task" (it borrows the classify route)')
     model_cfg = router._gate(roster.route("route_task"), "route_task", sensitive).fast[0]
     started, tally = time.time(), tokens.start()
-    route = conf = error = None
+    route = conf = p_choice = error = None
     try:
         try:
             with manage.ready(roster, model_cfg):
                 if model_cfg.kind == "decision":
-                    route, conf, _ = decision.ask_choice(model_cfg, task, INSTRUCTIONS, ROUTES)
+                    route, conf, probs = decision.ask_choice(model_cfg, task, INSTRUCTIONS, ROUTES)
+                    p_choice = decision.p_of(route, probs)
                 else:
                     obj = engine.run(model_cfg, INSTRUCTIONS + "\nRoutes:\n" + "\n".join(f"- {k}: {v}" for k, v in ROUTES.items()),
                                      task, SCHEMA, "routing", check_route)
@@ -82,10 +94,11 @@ def route_task(cfg, task: str, sensitive: bool = True, min_confidence: float = M
             error = e.code
     finally:
         tokens.stop()
-    final, reason = decide(route, conf, min_confidence)
+    final, reason = decide(route, conf, min_confidence, p_choice, min_probability)
     if error:
         reason = error
-    calllog.record("route_task", sensitive, started, task, {"fast": [model_cfg.name]}, error, tally.summary())
-    out = {"route": final, "confidence": conf, "model_route": route, "escalated": reason is not None,
+    calllog.record("route_task", sensitive, started, task, {"fast": [model_cfg.name], "route_p": {"confidence": conf, "p_choice": p_choice}},
+                   error, tally.summary())
+    out = {"route": final, "confidence": conf, "p_choice": p_choice, "model_route": route, "escalated": reason is not None,
            "reason": reason, "model": model_cfg.name}
     return out

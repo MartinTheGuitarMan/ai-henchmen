@@ -50,7 +50,7 @@ WHY = {
 }
 _ROW_KEYS = {"ts", "id", "kind", "what", "task_class", "sensitive", "worker", "host", "card", "tried",
              "escalated_to", "check", "latency_s", "tokens", "tok_s", "why", "cost_est", "could_have", "no_fit",
-             "error", "cloud", "rung", "urgency", "tldr"}
+             "error", "cloud", "rung", "urgency", "confidence", "p_choice", "tldr"}
 _REQUIRED = {"ts", "id", "kind", "what", "tldr"}
 
 
@@ -133,6 +133,11 @@ def validate(r: dict) -> dict:
     for k in ("ts", "latency_s", "tok_s", "cost_est"):
         if r.get(k) is not None:
             _num(r[k], k)
+    for k in ("confidence", "p_choice"):   # a decision model's two numbers, kept apart so they can be compared later
+        if r.get(k) is not None:
+            _num(r[k], k)
+            if not 0 <= r[k] <= 1:
+                raise LedgerRowError(f"field {k!r} must be in 0..1")
     for k in ("sensitive", "cloud"):
         if r.get(k) is not None and not isinstance(r[k], bool):
             raise LedgerRowError(f"field {k!r} must be true or false")
@@ -166,7 +171,8 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
         escalated_to: str | None = None, check: dict | None = None, latency_s: float | None = None,
         tokens: dict | None = None, why: str | None = None, cost_est: float | None = None,
         could_have: str | None = None, no_fit: str | None = None, error: str | None = None,
-        cloud: bool | None = None, rung: str | None = None, urgency: str | None = None, ts: float | None = None, write: bool = True) -> dict:
+        cloud: bool | None = None, rung: str | None = None, urgency: str | None = None, confidence: float | None = None, p_choice: float | None = None,
+        ts: float | None = None, write: bool = True) -> dict:
     """The one writer. Builds the id, the tok/s and the TLDR, validates, appends. Returns the row (even when the
     ledger is off or the write fails: logging must never break a caller)."""
     comp = (tokens or {}).get("completion")
@@ -176,7 +182,7 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
          "latency_s": latency_s, "tokens": tokens,
          "tok_s": round(comp / latency_s, 1) if comp and latency_s else None,
          "why": why, "cost_est": cost_est, "could_have": could_have, "no_fit": no_fit, "error": error,
-         "cloud": cloud, "rung": rung, "urgency": urgency}
+         "cloud": cloud, "rung": rung, "urgency": urgency, "confidence": confidence, "p_choice": p_choice}
     r = {k: v for k, v in r.items() if v is not None}
     r["tldr"] = make_tldr(r)
     validate(r)
@@ -216,13 +222,16 @@ def call_row(tool: str, sensitive: bool, started: float, meta: dict | None, erro
     # A repaired schema failure is a check that failed first; an error is a failed call, not a failed check.
     kind = failures[0] if failures else (error if error and error.startswith("MINION_") else None)
     cloud = True if usage.get("cloud") else None
+    nums = short or meta.get("route_p") or {}
+    conf, p_choice = (nums.get(k) if isinstance(nums.get(k), (int, float)) and not isinstance(nums.get(k), bool) else None
+                      for k in ("confidence", "p_choice"))
     tokens = None
     if usage.get("prompt_tokens") is not None or usage.get("completion_tokens") is not None:
         tokens = {"prompt": usage.get("prompt_tokens"), "completion": usage.get("completion_tokens")}
     return row("call", what=tool, sensitive=sensitive, worker=worker, tried=tried or None, escalated_to=judge,
                check={"passed": error is None, "kind": kind if not error else None}, why=why,
                latency_s=round(time.time() - started, 2), tokens=tokens, error=error, cloud=cloud,
-               cost_est=None if cloud else 0.0)   # no rate table yet: cloud cost stays unknown, never guessed
+               cost_est=None if cloud else 0.0, confidence=conf, p_choice=p_choice)   # no rate table yet: cloud cost stays unknown, never guessed
 
 
 def note(what: str, could_have: str | None = None, no_fit: str | None = None, **kw) -> dict:

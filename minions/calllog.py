@@ -41,6 +41,7 @@ def record(tool: str, sensitive: bool, started: float, text: str, meta: dict | N
     meta = meta or {}
     usage = usage or {}
     short = meta.get("shortcut") or {}
+    rp = meta.get("route_p") or {}
     row = {"ts": round(time.time()), "tool": tool, "sensitive": sensitive, "chars": len(text or ""),
            "latency_s": round(time.time() - started, 2), "error": error,
            "fast": meta.get("fast"), "judge": meta.get("judge"),
@@ -48,6 +49,10 @@ def record(tool: str, sensitive: bool, started: float, text: str, meta: dict | N
            "shortcut_model": short.get("model"),
            "shortcut_confidence": round(short["confidence"], 4) if short.get("confidence") is not None else None,
            "shortcut_threshold": short.get("threshold"),
+           "shortcut_p_choice": round(short["p_choice"], 4) if short.get("p_choice") is not None else None,
+           "shortcut_min_probability": short.get("min_probability"),
+           "route_confidence": round(rp["confidence"], 4) if rp.get("confidence") is not None else None,
+           "route_p_choice": round(rp["p_choice"], 4) if rp.get("p_choice") is not None else None,
            "shortcut_no_confidence": True if short and short.get("confidence") is None else None,
            "failover": meta.get("failover") or None, "rate_limited": meta.get("rate_limited") or None,
            "busy": meta.get("busy") or None,

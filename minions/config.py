@@ -148,6 +148,7 @@ class Route:
     debias: bool = False   # classify with ONE fast model: ask twice with the label order reversed
     fallback: tuple = ()   # fast models tried in order when a fast model is rate limited (and only then)
     shortcut: tuple = ()   # (decision Config, min_confidence): a confident answer ends a classify call early
+    shortcut_min_p: float | None = None   # when set, the shortcut compares probabilities[label] to this instead of confidence
 
 
 def _is_local_host(url: str) -> bool:
@@ -286,22 +287,28 @@ class Roster:
             fallback = tuple(ref(n, "fallback", tool) for n in r.get("fallback", []))
             if any(c.kind != "fast" or not c.serves(tool) for c in fallback):
                 raise BadConfig(f"route {tool!r}: \"fallback\" entries must be fast models that serve {tool!r}")
-            shortcut = ()
+            shortcut, shortcut_min_p = (), None
             if r.get("shortcut"):
                 sc = r["shortcut"]
                 sm = ref(sc.get("model"), "shortcut", tool)
-                conf = sc.get("min_confidence")
-                if tool not in VOTING_TOOLS or sm.kind != "decision" or not isinstance(conf, (int, float)) or not 0 < conf <= 1:
-                    raise BadConfig(f"route {tool!r}: shortcut needs a decision model and min_confidence in (0, 1], "
-                                    f"{' or '.join(VOTING_TOOLS)} only")
+                conf, min_p = sc.get("min_confidence"), sc.get("min_probability")
+                if min_p is not None and conf is None:
+                    conf = 0.0   # confidence is then only logged, never compared
+                if tool not in VOTING_TOOLS or sm.kind != "decision" or isinstance(conf, bool) or not isinstance(conf, (int, float)) \
+                        or not 0 <= conf <= 1 or (min_p is None and conf <= 0):
+                    raise BadConfig(f"route {tool!r}: shortcut needs a decision model and min_confidence in (0, 1] "
+                                    f"(or min_probability), {' or '.join(VOTING_TOOLS)} only")
+                if min_p is not None and (isinstance(min_p, bool) or not isinstance(min_p, (int, float)) or not 0 < min_p <= 1):
+                    raise BadConfig(f"route {tool!r}: shortcut min_probability must be a number in (0, 1]")
                 shortcut = (sm, float(conf))
+                shortcut_min_p = None if min_p is None else float(min_p)
             quorum = int(r.get("quorum", len(fast) // 2 + 1))
             if not 1 <= quorum <= len(fast):
                 raise BadConfig(f"route {tool!r}: quorum must be between 1 and {len(fast)}")
             debias = r.get("debias")
             if debias is None:   # auto: worth the extra call only when a judge can resolve a mismatch
                 debias = tool == "classify" and len(fast) == 1 and judge is not None
-            routes[tool] = Route(fast, judge, quorum, bool(debias) and tool == "classify" and len(fast) == 1, fallback, shortcut)
+            routes[tool] = Route(fast, judge, quorum, bool(debias) and tool == "classify" and len(fast) == 1, fallback, shortcut, shortcut_min_p)
         for alias, target in ROUTE_ALIASES.items():
             if target in routes:
                 routes[alias] = routes[target]

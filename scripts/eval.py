@@ -161,7 +161,8 @@ def confidence_pairs(roster: Roster, name: str, items: list, cap: int | None) ->
         task = tools.classify_build(c["labels"])(None)[0]
         for attempt in range(4):
             try:
-                label, conf = decision.run(m, task, c["text"], c["labels"])
+                dec = decision.run(m, task, c["text"], c["labels"])
+                label, conf = dec
                 break
             except RateLimited as e:
                 time.sleep(min(e.retry_after or 20, 65))
@@ -172,7 +173,8 @@ def confidence_pairs(roster: Roster, name: str, items: list, cap: int | None) ->
         else:
             continue
         if label is not None:
-            pairs.append({"confidence": conf, "correct": label == c["expected"], "label": label,
+            pairs.append({"confidence": conf, "p_choice": dec.p_choice, "probabilities": dec.probabilities,
+                          "tag": c.get("tag"), "split": c.get("split"), "correct": label == c["expected"], "label": label,
                           "expected": c["expected"], "id": f"c{i}"})
     return pairs
 

@@ -32,6 +32,14 @@ def _rotate(labels: list, i: int) -> list:
     return labels[k:] + labels[:k]
 
 
+def shortcut_escalates(conf, p_choice, min_confidence, min_probability=None) -> bool:
+    """True when the shortcut's answer is not trusted. With `min_probability` set, only probabilities[label] counts
+    (a missing or malformed one escalates: fail closed); otherwise only confidence does, exactly as before."""
+    if min_probability is not None:
+        return p_choice is None or p_choice < min_probability
+    return conf is None or conf < min_confidence
+
+
 def _gate(route, tool: str, sensitive: bool):
     """Privacy gate. A sensitive call never reaches a cloud model: those are removed from the route, and a
     route left with no local fast model is refused, not quietly answered somewhere else."""
@@ -84,9 +92,11 @@ def run(roster: Roster, tool: str, build, text: str, name: str, labels: list | N
     if route.shortcut:   # a confident decision model answers alone; otherwise the usual voters and judge follow
         sm, threshold = route.shortcut
         try:
-            label, conf = decision.run(sm, task, text, labels, descriptions)
-            meta["shortcut"] = {"model": sm.name, "confidence": conf, "threshold": threshold,
-                                "escalated": conf is None or conf < threshold}
+            dec = decision.run(sm, task, text, labels, descriptions)
+            label, conf = dec
+            min_p = route.shortcut_min_p
+            meta["shortcut"] = {"model": sm.name, "confidence": conf, "p_choice": dec.p_choice, "threshold": threshold,
+                                "min_probability": min_p, "escalated": shortcut_escalates(conf, dec.p_choice, threshold, min_p)}
             if not meta["shortcut"]["escalated"]:
                 meta["fast"] = []   # nobody else was called
                 return {key: label}, meta

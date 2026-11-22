@@ -31,9 +31,30 @@ def ask_choice(cfg: Config, text: str, instructions: str, criteria: dict) -> tup
     return label, float(conf) if isinstance(conf, (int, float)) and 0 <= conf <= 1 else None, probs
 
 
-def run(cfg: Config, task: str, text: str, labels: list, descriptions: dict | None = None) -> tuple[str, float | None]:
+class Decision(tuple):
+    """(label, confidence) as before, so `label, conf = run(...)` keeps working, plus `.probabilities` (the model's
+    distribution, `{}` if it gave none) and `.p_choice` (probability of the chosen label, or None if missing or
+    not a number in 0..1). `confidence` says how concentrated the distribution is, not how likely the label is
+    right; thresholds that mean "probably right" belong on `p_choice`."""
+    probabilities: dict
+    p_choice: float | None
+
+    def __new__(cls, label, conf, probs):
+        self = super().__new__(cls, (label, conf))
+        self.probabilities = probs
+        self.p_choice = p_of(label, probs)
+        return self
+
+
+def p_of(label: str, probs) -> float | None:
+    """probabilities[label] if it is a real number in 0..1, else None (missing, malformed, out of range)."""
+    p = probs.get(label) if isinstance(probs, dict) else None
+    return float(p) if isinstance(p, (int, float)) and not isinstance(p, bool) and 0 <= p <= 1 else None
+
+
+def run(cfg: Config, task: str, text: str, labels: list, descriptions: dict | None = None) -> Decision:
     """Classify: one pick-one question over the labels (with a one-line description each if given).
-    Returns (label, confidence in 0..1 or None)."""
+    Returns a Decision: unpacks as (label, confidence in 0..1 or None); also `.probabilities` and `.p_choice`."""
     criteria = {l: (descriptions or {}).get(l) or l for l in labels}
-    label, conf, _ = ask_choice(cfg, text, task, criteria)
-    return label, conf
+    label, conf, probs = ask_choice(cfg, text, task, criteria)
+    return Decision(label, conf, probs)
