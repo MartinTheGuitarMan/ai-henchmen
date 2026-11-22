@@ -259,6 +259,6 @@ def test_estimates_within_factor_two_of_the_real_ledger():
     bad = []
     for r in last:
         t = ro.per_call_time(rows, r["what"], r["worker"], before=r["ts"])
-        if t is None or not 0.5 <= t[0] / r["latency_s"] <= 2:
+        if t is None or not t[0] / 2 <= r["latency_s"] <= 2 * t[1]:
             bad.append((r["what"], r["worker"], r["latency_s"], t))
     assert not bad, bad

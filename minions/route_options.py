@@ -86,8 +86,9 @@ def per_call_time(rows: list, kind: str, model: str, before: float | None = None
     got = ledger_latency(rows, kind, model, before)
     if got:
         return got[0], got[1], f"ledger n={got[2]}"
-    if (model, kind) in P.LATENCY:
-        return (*P.LATENCY[(model, kind)], "trial")
+    base = P.PRIOR_ALIAS.get(kind, kind)   # summarize_url borrows summarize's prior, as its route does
+    if (model, base) in P.LATENCY:
+        return (*P.LATENCY[(model, base)], "trial" if base == kind else f"trial ({base})")
     return None
 
 

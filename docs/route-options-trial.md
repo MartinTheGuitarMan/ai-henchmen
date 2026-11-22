@@ -70,3 +70,22 @@ Options for the owner (not applied): judge (d) against the p95 band for a single
 Decision made while building, for the owner to confirm: subagent lanes (Haiku, Sonnet, Opus) are allowed for `personal` steps, because the calling Claude session already holds the text and the hub rules already use Sonnet subagents on private repos; they are blocked for `restricted`. Cloud minions stay blocked for everything but `low`. If a stricter reading is wanted ("no subagent for any sensitive step"), it is one line in `_agent_lanes`.
 
 Also on the branch, ready if (d) is settled: `route_options` wrapper in `server.py`, a README table row, and `ledger.py` accepting `kind: decision` rows (new `urgency` field, new `why` codes, fixed TLDR template). Not done because the criteria did not all pass: merge into `main`, routing-docs note.
+
+## Amendment 2026-11-22 (owner decisions, after the first reading of (d) above)
+
+TLDR: criterion (d) is amended and subagent lanes for `personal` steps are confirmed, because Martin said "Yes, go with your picks" to the proposals; the first reading of (d) stays above as a failed first reading and no other criterion changed.
+
+1. **(d) amended.** A time estimate counts as met when the recorded latency of the call lies within [p50 / 2, 2 x p95] of the estimate's band. Reason: single-call latency swings with machine load, and routing needs the right order of magnitude. `summarize_url` borrows `summarize`'s prior (`PRIOR_ALIAS`), as its route already does.
+2. **Owner decision:** subagent lanes (Haiku, Sonnet, Opus only if `hard`) ARE allowed for `personal` steps; `restricted` stays blocked everywhere.
+
+### Second reading of (d), amended rule
+
+| call | recorded | band [p50/2, 2 x p95] | met |
+|---|---|---|---|
+| find_sensitive on air-qwen | 8.3 s | 1.7 to 15.6 s | yes |
+| find_sensitive on air-qwen | 9.5 s | 1.7 to 15.7 s | yes |
+| find_sensitive on air-qwen | 8.7 s | 1.7 to 15.8 s | yes |
+| summarize_url on air-qwen | 32.7 s | 0.95 to 5.2 s (summarize prior) | **no** |
+| summarize_url on air-qwen | 14.5 s | 0.95 to 5.2 s | **no** |
+
+**(d) still not met (3 of 5).** The borrowed `summarize` prior covers only the model call; `summarize_url` also fetches a page, which took most of the 14 to 33 s. Per the owner's instruction nothing else was changed, so the branch stays **unmerged**. A fix needs one more decision, for example a fetch allowance for `summarize_url` or leaving the URL tools out of (d); then a re-run.

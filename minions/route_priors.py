@@ -19,6 +19,7 @@ LATENCY: dict = {
     ("air-qwen", "check_claims"): (3.7, 16.8), ("air-qwen", "ask"): (1.3, 2.2), ("air-qwen", "grounded"): (1.8, 2.8),
     ("typesafe-jev", "classify"): (0.2, 0.2), ("groq-gptoss20b", "classify"): (0.4, 0.5),
 }
+PRIOR_ALIAS = {"summarize_url": "summarize"}   # a tool that shares another tool's route shares its prior
 ADEQUATE_QUALITY = 80.0
 REFERENCE_MODEL = "air-qwen"   # an unmeasured local model is assumed to be this much slower (assumption)
 UNMEASURED_SLOWDOWN = 1.5
