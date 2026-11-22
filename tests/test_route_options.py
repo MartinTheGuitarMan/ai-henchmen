@@ -275,15 +275,15 @@ def test_fetch_prior_uses_the_fetch_hard_cap_and_adds_to_the_model_prior():
 # ---- tuning round 1 (2026-11-22) ----
 def test_now_picks_the_fastest_adequate_worker_not_the_cheapest():
     a = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"})
-    assert a["pick"] == "cloud:typesafe-jev" and any("cost cap" in w for w in a["warnings"])
+    assert a["pick"] == "cloud:typesafe-jev" and not any("cost cap" in w for w in a["warnings"])
     assert a["options"][0]["time"]["p50_seconds"] < next(o for o in a["options"] if o["lane"] == "agent:haiku")["time"]["p50_seconds"] \
         if any(o["lane"] == "agent:haiku" for o in a["options"]) else True
     b = run({"kind": "extract", "n_items": 100, "urgency": "now"})
     assert b["pick"] == "agent:haiku"
-    c = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "today"})
-    assert c["pick"] == "cloud:groq-gptoss20b"            # today accepts minutes
-    d = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "whenever"})
-    assert d["pick"] == "cloud:groq-gptoss20b" and d["options"][0]["cost"]["cents"] == 0   # whenever stays cheapest
+    for u in ("today", "whenever"):                       # Jev costs a fraction of a cent: the default lane for public classify
+        assert run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": u})["pick"] == "cloud:typesafe-jev"
+    big = run({"kind": "classify", "n_items": 100000, "sensitive": False, "urgency": "whenever"})
+    assert big["pick"] == "cloud:groq-gptoss20b"          # a job that would cost real money goes to the free lane
 
 
 def test_a_near_tie_goes_to_the_cheaper_worker():
@@ -299,14 +299,20 @@ def test_free_groq_lane_is_listed_among_the_options():
     assert not any(o["where"] == "cloud" for o in private["options"])
 
 
-def test_jev_cost_is_a_flagged_estimate_unless_the_ledger_has_a_price():
+def test_jev_cost_is_per_input_token_with_an_estimated_token_count():
     out = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"})
     jev = out["options"][0]
-    assert jev["cost"]["cents"] == 200 and "estimate" in jev["cost"]["basis"] and "estimate" in jev["cost"]["text"]
-    rows = [{"kind": "call", "what": "classify", "worker": "typesafe-jev", "latency_s": 0.2, "cost_est": 0.25,
+    assert jev["lane"] == "cloud:typesafe-jev" and abs(jev["cost"]["cents"] - 200 * 500 * 0.042 / 1e6 * 100) < 0.01   # about 0.42
+    assert "owner, 2026-11-22" in jev["cost"]["basis"] and "tokens estimate" in jev["cost"]["basis"]
+    assert jev["cost"]["text"] == "about 0.42 cents"
+    one = run({"kind": "classify", "n_items": 1, "sensitive": False, "urgency": "now"})["options"][0]["cost"]
+    assert one["text"] == "about 0.0021 cents"
+    rows = [{"kind": "call", "what": "classify", "worker": "typesafe-jev", "latency_s": 0.2, "tokens": {"prompt": 1000, "completion": 3},
              "check": {"passed": True}, "ts": i} for i in range(6)]
     out = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"}, ledger_rows=rows)
-    assert out["options"][0]["cost"]["cents"] == 50 and out["options"][0]["cost"]["basis"] == "ledger"
+    assert "tokens from ledger n=6" in out["options"][0]["cost"]["basis"] and abs(out["options"][0]["cost"]["cents"] - 0.84) < 0.01
+    long = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now", "avg_chars": 8000})
+    assert abs(long["options"][0]["cost"]["cents"] - 1.68) < 0.01
 
 
 def test_subagent_timings_come_from_the_ledger_when_rows_exist(tmp_path, monkeypatch):
@@ -352,3 +358,13 @@ def test_probe_failure_everywhere_keeps_the_old_warning():
 def test_hard_restricted_prefers_the_measured_local_lane():
     out = run({"kind": "extract", "n_items": 1, "urgency": "now", "hard": True, "privacy_class": "restricted"})
     assert out["pick"] == "air"
+
+
+def test_jev_price_is_one_constant_and_never_on_sensitive_text(monkeypatch):
+    assert P.JEV_USD_PER_MILLION_INPUT_TOKENS == 0.042 and P.JEV_PRICE_SOURCE == "owner, 2026-11-22"
+    monkeypatch.setattr(P, "JEV_USD_PER_MILLION_INPUT_TOKENS", 42.0)   # a thousand times dearer: one change moves every estimate
+    out = run({"kind": "classify", "n_items": 200, "sensitive": False, "urgency": "now"})
+    assert out["options"][0]["cost"]["cents"] > 100
+    for u in P.URGENCIES:
+        priv = run({"kind": "classify", "n_items": 200, "urgency": u})
+        assert not any(o["where"] == "cloud" for o in priv["options"])

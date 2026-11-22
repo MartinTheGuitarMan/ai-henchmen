@@ -21,13 +21,14 @@
  },
  {
   "name": "public classify 30 today",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 30,
    "sensitive": false,
    "urgency": "today"
-  }
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
  },
  {
   "name": "public classify 500 whenever",
@@ -41,13 +42,14 @@
  },
  {
   "name": "public classify 1 today",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 1,
    "sensitive": false,
    "urgency": "today"
-  }
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
  },
  {
   "name": "private classify 30 now",
@@ -378,14 +380,15 @@
  },
  {
   "name": "night public classify",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 2,
    "sensitive": false,
    "urgency": "whenever"
   },
-  "at": "2026-11-22T23:30:00"
+  "at": "2026-11-22T23:30:00",
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
  },
  {
   "name": "extract 1000 now",
@@ -447,22 +450,35 @@
  },
  {
   "name": "tune public classify 200 today",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 200,
    "sensitive": false,
    "urgency": "today"
-  }
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
  },
  {
   "name": "tune public classify 200 whenever",
-  "expect": "cloud:groq-gptoss20b",
+  "expect": "cloud:typesafe-jev",
   "args": {
    "kind": "classify",
    "n_items": 200,
    "sensitive": false,
    "urgency": "whenever"
-  }
+  },
+  "note": "amended 2026-11-22: Jev costs about 0.002 cents a call, so it is the default for public classify"
+ },
+ {
+  "name": "tune public classify 100000 whenever huge",
+  "expect": "cloud:groq-gptoss20b",
+  "args": {
+   "kind": "classify",
+   "n_items": 100000,
+   "sensitive": false,
+   "urgency": "whenever"
+  },
+  "note": "over the negligible-cost line, the free lane takes it"
  }
 ]

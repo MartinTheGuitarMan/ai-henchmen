@@ -38,11 +38,19 @@ NIGHT_PARALLEL, NIGHT_SPEEDUP = 2, 1.6
 
 # Cloud minion lanes: only where the trial measured a pass, in this order. Public (low) text only.
 CLOUD_LANES = {"classify": ("typesafe-jev", "groq-gptoss20b")}
-# cents per call. Jev is an upper bound (the trial capped it at 1 cent); Groq's free tier bills nothing.
-CLOUD_COST_CENTS = {"typesafe-jev": 1.0, "groq-gptoss20b": 0.0}
-# The price per Jev call is not reported by the provider; the trial only shows 34 calls cost under 1 USD, which
-# does not support anything below this upper bound. A measured price in the ledger (cost_est) replaces it.
-ESTIMATED_PRICE = ("typesafe-jev",)
+# Hosted Jev is priced per INPUT token; output tokens are free. The ONE constant to change. Source: the owner,
+# 2026-11-22 (42 USD per billion input tokens). The token count of a call is the estimate: about 4 characters per
+# token from the text length (default 2000 characters, 500 tokens, per item), or the mean prompt tokens of the
+# worker's ledger rows when it has at least MIN_LEDGER_ROWS of them.
+JEV_USD_PER_MILLION_INPUT_TOKENS = 0.042
+JEV_PRICE_SOURCE = "owner, 2026-11-22"
+CHARS_PER_TOKEN = 4
+DEFAULT_ITEM_CHARS = 2000
+NEGLIGIBLE_CENTS = 1.0   # a job whose whole cost is under this counts as free when picking for today and whenever
+# cents per call for models billed some other way. Groq's free tier bills nothing.
+CLOUD_COST_CENTS = {"groq-gptoss20b": 0.0}
+CLOUD_LIST_PRICE_NOTE = {"groq-gptoss20b": "free tier (list price about 0.02 cents a call)"}
+JEV_CREDIT_CENTS = 1800.0
 PROBE_TIMEOUT_S = 1.5
 CLOUD_LIST_PRICE_NOTE = {"groq-gptoss20b": "free tier (list price about 0.02 cents a call)"}
 JEV_CREDIT_CENTS = 1800.0

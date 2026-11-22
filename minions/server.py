@@ -152,7 +152,7 @@ def route_task(task: str, sensitive: bool = True) -> dict:
 @mcp.tool()
 @guarded
 def route_options(kind: str, n_items: int = 1, sensitive: bool = True, urgency: str = "", hard: bool = False,
-                  context: str = "", source_path: str = "", privacy_class: str = "") -> dict:
+                  context: str = "", source_path: str = "", privacy_class: str = "", avg_chars: int = 0) -> dict:
     """Advise which WORKER should take a step or a batch: two or three ranked options (minion or agent; Air, Mini,
     cloud or subagent) with time (ledger p50 and p95), cost, measured quality and privacy status, one plain line,
     and a parallel split plan for batches. kind: classify, extract, summarize, check_claims, ask, grounded, code or
@@ -160,7 +160,8 @@ def route_options(kind: str, n_items: int = 1, sensitive: bool = True, urgency: 
     background = whenever); with neither the answer says ask the owner. hard=true adds Opus as an option. Advice only:
     no model is called and nothing is started. One ledger row per decision."""
     return route_options_mod.route_options(Roster.from_env(), kind, n_items, sensitive, urgency or None, hard,
-                                           context or None, source_path, privacy_class, probe=True)
+                                           context or None, source_path, privacy_class, probe=True,
+                                           avg_chars=avg_chars)
 
 
 @mcp.tool()

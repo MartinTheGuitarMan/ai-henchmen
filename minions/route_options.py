@@ -90,11 +90,19 @@ def ledger_latency(rows: list, what: str, worker: str, before: float | None = No
     return (_pct(xs, 0.5), _pct(xs, 0.95), len(xs)) if len(xs) >= P.MIN_LEDGER_ROWS else None
 
 
-def measured_price(rows: list, worker: str) -> float | None:
-    """Mean cost_est in cents per call of a worker, from ledger rows that carry a positive one; else None."""
-    xs = [r["cost_est"] for r in rows if r.get("kind") == "call" and r.get("worker") == worker
-          and isinstance(r.get("cost_est"), (int, float)) and r["cost_est"] > 0]
-    return sum(xs) / len(xs) if len(xs) >= P.MIN_LEDGER_ROWS else None
+def mean_prompt_tokens(rows: list, worker: str) -> tuple | None:
+    """(mean input tokens, n) of a worker's ledger call rows, or None with fewer than MIN_LEDGER_ROWS."""
+    xs = [(r.get("tokens") or {}).get("prompt") for r in rows if r.get("kind") == "call" and r.get("worker") == worker]
+    xs = [x for x in xs if isinstance(x, (int, float)) and x > 0]
+    return (sum(xs) / len(xs), len(xs)) if len(xs) >= P.MIN_LEDGER_ROWS else None
+
+
+def jev_cents_per_call(rows: list, worker: str, avg_chars: int) -> tuple:
+    """(cents per call, token basis). Price per input token is fixed (owner); only the token count is estimated."""
+    got = mean_prompt_tokens(rows, worker)
+    tokens, basis = (got[0], f"tokens from ledger n={got[1]}") if got else (
+        avg_chars / P.CHARS_PER_TOKEN, f"tokens estimate: about {P.CHARS_PER_TOKEN} characters per token, {avg_chars} characters per item")
+    return tokens * P.JEV_USD_PER_MILLION_INPUT_TOKENS / 1_000_000 * 100, basis
 
 
 def per_call_time(rows: list, kind: str, model: str, before: float | None = None) -> tuple | None:
@@ -173,7 +181,7 @@ def _local_lanes(roster: Roster, kind: str, rows: list, state: dict, night: bool
     return lanes
 
 
-def _cloud_lanes(roster: Roster, kind: str, rows: list, cls: str, n: int) -> list:
+def _cloud_lanes(roster: Roster, kind: str, rows: list, cls: str, n: int, avg_chars: int) -> list:
     lanes = []
     for name in P.CLOUD_LANES.get(kind, ()):
         m = roster.models.get(name)
@@ -187,11 +195,9 @@ def _cloud_lanes(roster: Roster, kind: str, rows: list, cls: str, n: int) -> lis
         lane["adequate"] = lane["quality"] is not None and lane["quality"] >= P.ADEQUATE_QUALITY
         lane["cents_per"] = P.CLOUD_COST_CENTS.get(name, 0.0)
         lane["cost_note"] = P.CLOUD_LIST_PRICE_NOTE.get(name)
-        measured = measured_price(rows, name) if name in P.ESTIMATED_PRICE else None
-        if measured is not None:
-            lane["cents_per"], lane["cost_basis"] = measured, "ledger"
-        elif name in P.ESTIMATED_PRICE:
-            lane["cost_basis"] = "estimate: upper bound, the provider reports no price per call"
+        if name == "typesafe-jev":
+            lane["cents_per"], tok = jev_cents_per_call(rows, name, avg_chars)
+            lane["cost_basis"] = f"price: {P.JEV_PRICE_SOURCE}; {tok}"
         if cls != "low":
             lane["blocked"] = "step is private: a cloud minion never gets it"
         elif name == "typesafe-jev" and n * lane["cents_per"] > P.JEV_CREDIT_CENTS:
@@ -227,7 +233,7 @@ def _estimate(lane: dict, n: int) -> None:
         return
     floor = n / lane["rpm"] * 60.0 if lane["rpm"] else 0.0
     lane["wall50"], lane["wall95"] = _job_seconds(n, lane["p50"], lane["p95"], lane["load_s"], floor)
-    lane["cents"] = round(n * lane["cents_per"], 2)
+    lane["cents"] = round(n * lane["cents_per"], 5)
 
 
 # ---------- picking ----------
@@ -331,7 +337,7 @@ def _choose(urgency: str, kind: str, cls: str, hard: bool, lanes: list, plan_fn)
         return (_fastest(pool) or _fastest(allowed)), "fastest_adequate"
     if cloud and cls == "low":
         for l in cloud + local:
-            if l["cents"] == 0 and (urgency == "whenever" or _fits(l, "today", p95=True)):
+            if l["cents"] <= P.NEGLIGIBLE_CENTS and (urgency == "whenever" or _fits(l, "today", p95=True)):
                 return l, "free_queue" if urgency == "whenever" else "cheapest_adequate"
     air = by.get("air")
     if urgency == "today":
@@ -357,11 +363,12 @@ def _sec(s: float) -> str:
 
 
 def _cost(l: dict) -> str:
-    if l.get("cost_basis", "").startswith("estimate"):
-        return f"up to about {l['cents']:.0f} cents (estimate)"
-    if l["cents"] == 0:
+    c = l["cents"]
+    if l.get("cost_basis", "").startswith("price:"):   # a per-token price: small amounts shown with their digits
+        return f"about {c:.2g} cents" if c < 10 else f"about {c:.0f} cents"
+    if c == 0:
         return "nothing" if not l["cost_note"] or l["cost_note"] == "free" else "nothing, " + l["cost_note"]
-    return f"about {l['cents']:.0f} cents" if l["cents"] >= 1 else "under 1 cent"
+    return f"about {c:.0f} cents" if c >= 1 else "under 1 cent"
 
 
 NAMES = {"air": "Local minion on the Air", "mini": "Local minion on the Mini", "local": "Local minion",
@@ -420,12 +427,14 @@ def probe_machines(roster: Roster, http_get=None, timeout: float = P.PROBE_TIMEO
 def route_options(roster, kind: str, n_items: int = 1, sensitive: bool = True, urgency: str | None = None,
                   hard: bool = False, context: str | None = None, source_path: str = "", privacy_class: str = "",
                   *, machines: dict | None = None, at: datetime | None = None, ledger_rows: list | None = None,
-                  ledger_path: str | None = None, progress: list | None = None, record: bool = True, probe: bool = False) -> dict:
+                  ledger_path: str | None = None, progress: list | None = None, record: bool = True, probe: bool = False, avg_chars: int = 0) -> dict:
     """Two or three ranked worker options, a pick, one plain line, a split plan for batches, and one ledger row."""
     _check_inputs(kind, n_items, sensitive, urgency, hard, context, source_path, privacy_class)
     roster = Roster.coerce(roster)
     if machines is None and probe:
         machines = probe_machines(roster)
+    if isinstance(avg_chars, bool) or not isinstance(avg_chars, int) or not 0 <= avg_chars <= 10_000_000:
+        raise BadInput(f"avg_chars must be a whole number of characters per item (0 = default), got {avg_chars!r}")
     state = _machines(machines)
     warnings: list = []
     if ledger_rows is None:
@@ -447,7 +456,7 @@ def route_options(roster, kind: str, n_items: int = 1, sensitive: bool = True, u
     lanes = []
     if kind in P.MINION_KINDS:
         lanes += _local_lanes(roster, kind, ledger_rows, state, night, warnings)
-        lanes += _cloud_lanes(roster, kind, ledger_rows, cls, n_items)
+        lanes += _cloud_lanes(roster, kind, ledger_rows, cls, n_items, avg_chars or P.DEFAULT_ITEM_CHARS)
     lanes += _agent_lanes(kind, cls, hard, n_items, ledger_rows)
     for l in lanes:
         _estimate(l, n_items)
