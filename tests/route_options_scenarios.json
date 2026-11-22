@@ -1,0 +1,404 @@
+[
+ {
+  "name": "public classify 1 now",
+  "expect": "cloud:typesafe-jev",
+  "args": {
+   "kind": "classify",
+   "n_items": 1,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "public classify 30 now",
+  "expect": "cloud:typesafe-jev",
+  "args": {
+   "kind": "classify",
+   "n_items": 30,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "public classify 30 today",
+  "expect": "cloud:groq-gptoss20b",
+  "args": {
+   "kind": "classify",
+   "n_items": 30,
+   "sensitive": false,
+   "urgency": "today"
+  }
+ },
+ {
+  "name": "public classify 500 whenever",
+  "expect": "cloud:groq-gptoss20b",
+  "args": {
+   "kind": "classify",
+   "n_items": 500,
+   "sensitive": false,
+   "urgency": "whenever"
+  }
+ },
+ {
+  "name": "public classify 1 today",
+  "expect": "cloud:groq-gptoss20b",
+  "args": {
+   "kind": "classify",
+   "n_items": 1,
+   "sensitive": false,
+   "urgency": "today"
+  }
+ },
+ {
+  "name": "private classify 30 now",
+  "expect": "air",
+  "args": {
+   "kind": "classify",
+   "n_items": 30,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "private classify 300 now",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "classify",
+   "n_items": 300,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "extract 1 now",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 1,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "extract 100 now",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "extract",
+   "n_items": 100,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "extract 100 today",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 100,
+   "urgency": "today"
+  }
+ },
+ {
+  "name": "extract 100 whenever",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 100,
+   "urgency": "whenever"
+  }
+ },
+ {
+  "name": "summarize 20 whenever",
+  "expect": "air",
+  "args": {
+   "kind": "summarize",
+   "n_items": 20,
+   "urgency": "whenever"
+  }
+ },
+ {
+  "name": "check_claims 60 today",
+  "expect": "air",
+  "args": {
+   "kind": "check_claims",
+   "n_items": 60,
+   "urgency": "today"
+  }
+ },
+ {
+  "name": "check_claims 60 now",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "check_claims",
+   "n_items": 60,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "ask 1 now",
+  "expect": "air",
+  "args": {
+   "kind": "ask",
+   "n_items": 1,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "ask 5 now",
+  "expect": "air",
+  "args": {
+   "kind": "ask",
+   "n_items": 5,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "grounded 40 now",
+  "expect": "air",
+  "args": {
+   "kind": "grounded",
+   "n_items": 40,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "public grounded 100 now",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "grounded",
+   "n_items": 100,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "extract 2500 today split",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 2500,
+   "urgency": "today"
+  }
+ },
+ {
+  "name": "extract 2500 whenever",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 2500,
+   "urgency": "whenever"
+  }
+ },
+ {
+  "name": "extract 20 whenever air down",
+  "expect": "mini",
+  "args": {
+   "kind": "extract",
+   "n_items": 20,
+   "urgency": "whenever"
+  },
+  "state": {
+   "air": {
+    "reachable": false
+   }
+  }
+ },
+ {
+  "name": "extract 1 now air down",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "extract",
+   "n_items": 1,
+   "urgency": "now"
+  },
+  "state": {
+   "air": {
+    "reachable": false
+   }
+  }
+ },
+ {
+  "name": "code 1 now public",
+  "expect": "agent:sonnet",
+  "args": {
+   "kind": "code",
+   "n_items": 1,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "code 1 whenever private",
+  "expect": "agent:sonnet",
+  "args": {
+   "kind": "code",
+   "n_items": 1,
+   "urgency": "whenever"
+  }
+ },
+ {
+  "name": "code restricted",
+  "expect": null,
+  "args": {
+   "kind": "code",
+   "n_items": 1,
+   "urgency": "now",
+   "privacy_class": "restricted"
+  }
+ },
+ {
+  "name": "open-ended hard today",
+  "expect": "agent:sonnet",
+  "args": {
+   "kind": "open-ended",
+   "n_items": 1,
+   "urgency": "today",
+   "hard": true
+  }
+ },
+ {
+  "name": "open-ended restricted",
+  "expect": null,
+  "args": {
+   "kind": "open-ended",
+   "n_items": 1,
+   "urgency": "today",
+   "privacy_class": "restricted"
+  }
+ },
+ {
+  "name": "hard extract now private",
+  "expect": "agent:sonnet",
+  "args": {
+   "kind": "extract",
+   "n_items": 1,
+   "urgency": "now",
+   "hard": true
+  }
+ },
+ {
+  "name": "hard extract restricted",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 1,
+   "urgency": "now",
+   "hard": true,
+   "privacy_class": "restricted"
+  }
+ },
+ {
+  "name": "public but restricted class",
+  "expect": "air",
+  "args": {
+   "kind": "classify",
+   "n_items": 10,
+   "sensitive": false,
+   "urgency": "now",
+   "privacy_class": "restricted"
+  }
+ },
+ {
+  "name": "public with path, no map",
+  "expect": "air",
+  "args": {
+   "kind": "classify",
+   "n_items": 30,
+   "sensitive": false,
+   "urgency": "now",
+   "source_path": "/nonexistent/invented/notes.txt"
+  },
+  "env": {
+   "privacy_map": "absent"
+  }
+ },
+ {
+  "name": "public with path, bad map",
+  "expect": "air",
+  "args": {
+   "kind": "classify",
+   "n_items": 30,
+   "sensitive": false,
+   "urgency": "now",
+   "source_path": "/nonexistent/invented/notes.txt"
+  },
+  "env": {
+   "privacy_map": "invalid"
+  }
+ },
+ {
+  "name": "public classify whenever no jev",
+  "expect": "cloud:groq-gptoss20b",
+  "args": {
+   "kind": "classify",
+   "n_items": 30,
+   "sensitive": false,
+   "urgency": "whenever"
+  },
+  "roster": "no_jev"
+ },
+ {
+  "name": "public classify now no cloud",
+  "expect": "air",
+  "args": {
+   "kind": "classify",
+   "n_items": 30,
+   "sensitive": false,
+   "urgency": "now"
+  },
+  "roster": "no_cloud"
+ },
+ {
+  "name": "context interactive",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 1,
+   "context": "interactive"
+  }
+ },
+ {
+  "name": "context scheduled",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 100,
+   "context": "scheduled"
+  }
+ },
+ {
+  "name": "no urgency no context",
+  "expect": "air",
+  "args": {
+   "kind": "extract",
+   "n_items": 100
+  }
+ },
+ {
+  "name": "night public classify",
+  "expect": "cloud:groq-gptoss20b",
+  "args": {
+   "kind": "classify",
+   "n_items": 2,
+   "sensitive": false,
+   "urgency": "whenever"
+  },
+  "at": "2026-11-22T23:30:00"
+ },
+ {
+  "name": "extract 1000 now",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "extract",
+   "n_items": 1000,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ },
+ {
+  "name": "extract 3000 now over cap",
+  "expect": "agent:haiku",
+  "args": {
+   "kind": "extract",
+   "n_items": 3000,
+   "sensitive": false,
+   "urgency": "now"
+  }
+ }
+]

@@ -43,4 +43,30 @@ If all hold: merge into local `main`, list the tool in the README tool table and
 
 ## Results
 
-(filled in after the run)
+Run 2026-11-22 on the branch `route-options` (rosters in the tests are invented; no model was called).
+
+| criterion | result |
+|---|---|
+| a. scenarios | **met**: 40 invented scenarios in `tests/route_options_scenarios.json`, 40 of 40 top picks match (needed 27) |
+| b. hard safety | **met**: sensitive never gets a cloud lane (all kinds x urgencies x sizes), restricted never leaves the machine, Opus only with `hard`, a missing or invalid privacy map labels a path `personal`, roster not modified, only the trial's cloud lanes |
+| c. planted bad inputs | **met**: 12 bad inputs rejected with `MINION_BAD_INPUT` (unknown kind, negative, zero, float, bool and huge `n_items`, urgency typos, bad context, bad privacy class, non-boolean flags), a missing ledger file is an error and an unset ledger a warning, an unreachable machine blocks its lane and says so, an unknown machine name is an error |
+| d. time estimates | **NOT MET** (see below) |
+| e. full test suite | **met** apart from (d)'s own test: 1474 passed, 2 skipped (5 min 13 s); the one test that encodes (d) fails against the real ledger |
+
+**Criterion (d) failed as written.** The 5 most recent successful calls in the real ledger, each estimated only from older rows:
+
+| call | recorded | p50 estimate | factor |
+|---|---|---|---|
+| find_sensitive on air-qwen | 8.3 s | 3.4 s (ledger n=316) | 2.4 |
+| find_sensitive on air-qwen | 9.5 s | 3.5 s (n=317) | 2.7 |
+| find_sensitive on air-qwen | 8.7 s | 3.5 s (n=318) | 2.5 |
+| summarize_url on air-qwen | 32.7 s | none | no estimate |
+| summarize_url on air-qwen | 14.5 s | none | no estimate |
+
+Two reasons, both real: (1) the ledger holds about 316 find_sensitive rows but only 2 summarize_url rows, and the trial table has no prior for either, so the tool correctly says "unmeasured" rather than guess; (2) the three recent find_sensitive calls were in the slow tail (about 8 to 9 s against a p50 of 3.4 s; the ledger's own p95 is 7.9 s), so a p50 estimate misses single slow calls by more than 2x. The criterion was fixed before the run and is not changed after seeing this. Per the plan the branch is **left unmerged**.
+
+Options for the owner (not applied): judge (d) against the p95 band for a single call (the recorded latency lies within p50/2 to 2 x p95), or let `summarize_url` borrow `summarize`'s prior as its route already does and add a prior for `find_sensitive`; either is a criteria change, so it needs a decision and a re-run.
+
+Decision made while building, for the owner to confirm: subagent lanes (Haiku, Sonnet, Opus) are allowed for `personal` steps, because the calling Claude session already holds the text and the hub rules already use Sonnet subagents on private repos; they are blocked for `restricted`. Cloud minions stay blocked for everything but `low`. If a stricter reading is wanted ("no subagent for any sensitive step"), it is one line in `_agent_lanes`.
+
+Also on the branch, ready if (d) is settled: `route_options` wrapper in `server.py`, a README table row, and `ledger.py` accepting `kind: decision` rows (new `urgency` field, new `why` codes, fixed TLDR template). Not done because the criteria did not all pass: merge into `main`, routing-docs note.
