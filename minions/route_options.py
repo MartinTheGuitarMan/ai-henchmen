@@ -10,6 +10,7 @@ tools, hosted Jev); an AGENT picks its own steps (Haiku, Sonnet, Opus subagents)
 from __future__ import annotations
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from . import ledger, privacy
@@ -73,12 +74,27 @@ def _pct(xs: list, q: float) -> float:
 
 
 def ledger_latency(rows: list, what: str, worker: str, before: float | None = None) -> tuple | None:
-    """(p50, p95, n) of successful calls of one tool on one worker, or None with fewer than MIN_LEDGER_ROWS rows."""
-    xs = [r["latency_s"] for r in rows
-          if r.get("kind") == "call" and r.get("what") == what and r.get("worker") == worker
-          and not r.get("error") and (r.get("check") or {}).get("passed") and isinstance(r.get("latency_s"), (int, float))
-          and (before is None or r.get("ts", 0) < before)]
+    """(p50, p95, n) seconds per call (or per item for a noted subagent step) of successful rows of one tool on one
+    worker, or None with fewer than MIN_LEDGER_ROWS rows. Call rows need a passed check; note rows (a subagent step
+    recorded with `ledger note --worker agent:haiku --latency S --items N`) are divided by their item count."""
+    xs = []
+    for r in rows:
+        if r.get("what") != what or r.get("worker") != worker or r.get("error") or not isinstance(r.get("latency_s"), (int, float)):
+            continue
+        if before is not None and r.get("ts", 0) >= before:
+            continue
+        if r.get("kind") == "call" and (r.get("check") or {}).get("passed"):
+            xs.append(r["latency_s"])
+        elif r.get("kind") == "note" and isinstance(r.get("n_items", 1), (int, float)) and r.get("n_items", 1) > 0:
+            xs.append(r["latency_s"] / r.get("n_items", 1))
     return (_pct(xs, 0.5), _pct(xs, 0.95), len(xs)) if len(xs) >= P.MIN_LEDGER_ROWS else None
+
+
+def measured_price(rows: list, worker: str) -> float | None:
+    """Mean cost_est in cents per call of a worker, from ledger rows that carry a positive one; else None."""
+    xs = [r["cost_est"] for r in rows if r.get("kind") == "call" and r.get("worker") == worker
+          and isinstance(r.get("cost_est"), (int, float)) and r["cost_est"] > 0]
+    return sum(xs) / len(xs) if len(xs) >= P.MIN_LEDGER_ROWS else None
 
 
 def per_call_time(rows: list, kind: str, model: str, before: float | None = None) -> tuple | None:
@@ -171,6 +187,11 @@ def _cloud_lanes(roster: Roster, kind: str, rows: list, cls: str, n: int) -> lis
         lane["adequate"] = lane["quality"] is not None and lane["quality"] >= P.ADEQUATE_QUALITY
         lane["cents_per"] = P.CLOUD_COST_CENTS.get(name, 0.0)
         lane["cost_note"] = P.CLOUD_LIST_PRICE_NOTE.get(name)
+        measured = measured_price(rows, name) if name in P.ESTIMATED_PRICE else None
+        if measured is not None:
+            lane["cents_per"], lane["cost_basis"] = measured, "ledger"
+        elif name in P.ESTIMATED_PRICE:
+            lane["cost_basis"] = "estimate: upper bound, the provider reports no price per call"
         if cls != "low":
             lane["blocked"] = "step is private: a cloud minion never gets it"
         elif name == "typesafe-jev" and n * lane["cents_per"] > P.JEV_CREDIT_CENTS:
@@ -179,7 +200,7 @@ def _cloud_lanes(roster: Roster, kind: str, rows: list, cls: str, n: int) -> lis
     return lanes
 
 
-def _agent_lanes(kind: str, cls: str, hard: bool, n: int) -> list:
+def _agent_lanes(kind: str, cls: str, hard: bool, n: int, rows: list) -> list:
     lanes = []
     for name, a in P.AGENTS.items():
         if name == "opus" and not hard:
@@ -188,6 +209,9 @@ def _agent_lanes(kind: str, cls: str, hard: bool, n: int) -> list:
         p50, p95 = a["piece"] if piece else a["item"]
         lane = _lane(f"agent:{name}", "agent", "subagent", model=name, host="subagent", p50=p50, p95=p95,
                      basis="assumption", load_s=a["setup_s"], cents_per=a["piece_cents"] if piece else a["cents"])
+        got = ledger_latency(rows, kind, f"agent:{name}")
+        if got:
+            lane["p50"], lane["p95"], lane["basis"] = got[0], got[1], f"ledger n={got[2]} (subagent)"
         lane["adequate"] = (name == "sonnet" or (name == "haiku" and not piece) or (name == "opus" and hard))
         lane["cost_note"] = None
         if cls == "restricted":
@@ -295,27 +319,21 @@ def _choose(urgency: str, kind: str, cls: str, hard: bool, lanes: list, plan_fn)
         s = by.get("agent:sonnet")
         if s:
             return s, "fastest_adequate"
-        best = _fastest(local)
+        best = min(local, key=lambda l: (not l["adequate"], l["wall50"])) if local else None   # measured quality first
         return best, "only_allowed" if best else "none_allowed"
     cloud = [by[i] for i in (f"cloud:{n}" for n in P.CLOUD_LANES.get(kind, ())) if i in by]
+    if urgency == "now":   # the fastest adequate worker that fits the budget and the cost cap; a near tie goes to the cheaper
+        pool = [l for l in allowed if l["adequate"]]
+        fit = [l for l in pool if _fits(l, "now")]
+        if fit:
+            best = min(l["wall50"] for l in fit)
+            return min((l for l in fit if l["wall50"] <= best * P.TIE_BAND), key=lambda l: (l["cents"], l["wall50"])), "fastest_adequate"
+        return (_fastest(pool) or _fastest(allowed)), "fastest_adequate"
     if cloud and cls == "low":
-        order = cloud + local
-        if urgency == "now":
-            for l in order:
-                if _fits(l, "now"):
-                    return l, "fastest_adequate"
-        else:
-            for l in order:
-                if l["cents"] == 0 and (urgency == "whenever" or _fits(l, "today", p95=True)):
-                    return l, "free_queue" if urgency == "whenever" else "cheapest_adequate"
+        for l in cloud + local:
+            if l["cents"] == 0 and (urgency == "whenever" or _fits(l, "today", p95=True)):
+                return l, "free_queue" if urgency == "whenever" else "cheapest_adequate"
     air = by.get("air")
-    if urgency == "now":
-        if air and _fits(air, "now"):
-            return air, "fastest_adequate"
-        ok = sorted((l for l in agents if l["adequate"] and l["cents"] <= P.COST_CAP_CENTS["now"]), key=lambda l: l["wall50"])
-        if ok:
-            return ok[0], "fastest_adequate"
-        return _fastest(allowed), "fastest_adequate"
     if urgency == "today":
         for l in ([air] if air else []) + [x for x in local if x is not air]:
             if l["wall95"] <= P.BUDGET_S["today"]:
@@ -339,6 +357,8 @@ def _sec(s: float) -> str:
 
 
 def _cost(l: dict) -> str:
+    if l.get("cost_basis", "").startswith("estimate"):
+        return f"up to about {l['cents']:.0f} cents (estimate)"
     if l["cents"] == 0:
         return "nothing" if not l["cost_note"] or l["cost_note"] == "free" else "nothing, " + l["cost_note"]
     return f"about {l['cents']:.0f} cents" if l["cents"] >= 1 else "under 1 cent"
@@ -355,7 +375,7 @@ def _view(l: dict) -> dict:
                                           "load_seconds": l["load_s"]}
     return {"lane": l["id"], "name": NAMES.get(l["id"], l["id"]), "worker_kind": l["worker_kind"], "where": l["where"],
             "model": l["model"] if l["worker_kind"] == "minion" else None, "time": t,
-            "cost": {"cents": l["cents"], "text": _cost(l)},
+            "cost": {"cents": l["cents"], "text": _cost(l), "basis": l.get("cost_basis", "free" if l["cents"] == 0 else "assumption")},
             "quality": l["quality"] if l["quality"] is not None else "unmeasured",
             "adequate": l["adequate"],
             "privacy": {"status": "blocked" if l["blocked"] else "allowed", "reason": l["blocked"]}}
@@ -371,14 +391,42 @@ def _line(pick: dict | None, others: list, urgency: str, cls: str, warnings: lis
     return s + "."
 
 
+def probe_machines(roster: Roster, http_get=None, timeout: float = P.PROBE_TIMEOUT_S) -> dict:
+    """Ask each machine's Ollama (`/api/ps` on the roster's own base_url; LM Studio is never probed) which roster
+    models are resident. One short, read-only request per machine, in parallel. A machine that does not answer is
+    left out (state unknown, the caller keeps its warning); it is never marked unreachable from one failed probe."""
+    from . import lifecycle, manage
+    get = http_get or (lambda url: lifecycle.http_get_json(url, timeout))
+    roots: dict = {}
+    for m in roster.models.values():
+        if not m.cloud and m.backend == "ollama" and _host_of(m.name) in P.HOSTS:
+            roots.setdefault(_host_of(m.name), lifecycle._ollama_root(m.base_url))
+
+    def one(item):
+        host, root = item
+        data = get(root + "/api/ps")
+        if data is None:
+            return host, None
+        resident = [r["name"] for r in lifecycle.parse_ollama_ps(data)]
+        loaded = [m.name for m in roster.models.values() if _host_of(m.name) == host and m.backend == "ollama"
+                  and any(manage._same(m.model, r) for r in resident)]
+        return host, {"reachable": True, "busy": False, "loaded": loaded}
+    if not roots:
+        return {}
+    with ThreadPoolExecutor(len(roots)) as ex:
+        return {h: st for h, st in ex.map(one, roots.items()) if st is not None}
+
+
 def route_options(roster, kind: str, n_items: int = 1, sensitive: bool = True, urgency: str | None = None,
                   hard: bool = False, context: str | None = None, source_path: str = "", privacy_class: str = "",
                   *, machines: dict | None = None, at: datetime | None = None, ledger_rows: list | None = None,
-                  ledger_path: str | None = None, progress: list | None = None, record: bool = True) -> dict:
+                  ledger_path: str | None = None, progress: list | None = None, record: bool = True, probe: bool = False) -> dict:
     """Two or three ranked worker options, a pick, one plain line, a split plan for batches, and one ledger row."""
     _check_inputs(kind, n_items, sensitive, urgency, hard, context, source_path, privacy_class)
-    state = _machines(machines)
     roster = Roster.coerce(roster)
+    if machines is None and probe:
+        machines = probe_machines(roster)
+    state = _machines(machines)
     warnings: list = []
     if ledger_rows is None:
         if ledger_path is not None:
@@ -400,7 +448,7 @@ def route_options(roster, kind: str, n_items: int = 1, sensitive: bool = True, u
     if kind in P.MINION_KINDS:
         lanes += _local_lanes(roster, kind, ledger_rows, state, night, warnings)
         lanes += _cloud_lanes(roster, kind, ledger_rows, cls, n_items)
-    lanes += _agent_lanes(kind, cls, hard, n_items)
+    lanes += _agent_lanes(kind, cls, hard, n_items, ledger_rows)
     for l in lanes:
         _estimate(l, n_items)
         if l["p50"] is None and not l["blocked"]:
@@ -430,10 +478,18 @@ def route_options(roster, kind: str, n_items: int = 1, sensitive: bool = True, u
            (lambda l: (not l["adequate"], l["cents"], l["wall50"])))
     options = ([pick] if pick else []) + sorted(rest, key=key)
     options = options[:3]
+    for c in [l for l in allowed if l["where"] == "cloud" and l not in options]:   # a trial-passing cloud lane is always shown
+        options[-1:] = [c] if len(options) >= 3 and options[-1] is not pick else []
+        if c not in options:
+            options.append(c)
+    options = options[:3]
     if cls == "restricted" and hard and pick is not None:
         warnings.append("hard step but restricted: only local workers are allowed, quality may fall short; ask the owner")
     if kind in P.AGENT_KINDS and pick is None:
         warnings.append("no allowed worker for this kind under this privacy class")
+    if pick and pick["cents"] > P.COST_CAP_CENTS[shown]:
+        warnings.append(f"over the {shown} cost cap of {P.COST_CAP_CENTS[shown]:g} cents: this pick costs up to "
+                        f"{pick['cents']:g} cents; it is the fastest adequate worker, confirm before running it")
     if pick and plan and plan["purpose"] == "fan-out":
         warnings.append(f"a split is faster: about {_sec(plan['wall_seconds'])} for the whole batch")
     line = _line(pick, options[1:], shown, cls, warnings)

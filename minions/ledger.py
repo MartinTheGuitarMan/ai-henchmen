@@ -50,7 +50,7 @@ WHY = {
 }
 _ROW_KEYS = {"ts", "id", "kind", "what", "task_class", "sensitive", "worker", "host", "card", "tried",
              "escalated_to", "check", "latency_s", "tokens", "tok_s", "why", "cost_est", "could_have", "no_fit",
-             "error", "cloud", "rung", "urgency", "tldr"}
+             "error", "cloud", "rung", "urgency", "n_items", "tldr"}
 _REQUIRED = {"ts", "id", "kind", "what", "tldr"}
 
 
@@ -130,7 +130,7 @@ def validate(r: dict) -> dict:
         raise LedgerRowError(f"urgency must be one of {URGENCY}")
     if r.get("why") is not None and r["why"] not in WHY:
         raise LedgerRowError(f"why must be one of {sorted(WHY)}")
-    for k in ("ts", "latency_s", "tok_s", "cost_est"):
+    for k in ("ts", "latency_s", "tok_s", "cost_est", "n_items"):
         if r.get(k) is not None:
             _num(r[k], k)
     for k in ("sensitive", "cloud"):
@@ -166,7 +166,7 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
         escalated_to: str | None = None, check: dict | None = None, latency_s: float | None = None,
         tokens: dict | None = None, why: str | None = None, cost_est: float | None = None,
         could_have: str | None = None, no_fit: str | None = None, error: str | None = None,
-        cloud: bool | None = None, rung: str | None = None, urgency: str | None = None, ts: float | None = None, write: bool = True) -> dict:
+        cloud: bool | None = None, rung: str | None = None, urgency: str | None = None, n_items: int | None = None, ts: float | None = None, write: bool = True) -> dict:
     """The one writer. Builds the id, the tok/s and the TLDR, validates, appends. Returns the row (even when the
     ledger is off or the write fails: logging must never break a caller)."""
     comp = (tokens or {}).get("completion")
@@ -176,7 +176,7 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
          "latency_s": latency_s, "tokens": tokens,
          "tok_s": round(comp / latency_s, 1) if comp and latency_s else None,
          "why": why, "cost_est": cost_est, "could_have": could_have, "no_fit": no_fit, "error": error,
-         "cloud": cloud, "rung": rung, "urgency": urgency}
+         "cloud": cloud, "rung": rung, "urgency": urgency, "n_items": n_items}
     r = {k: v for k, v in r.items() if v is not None}
     r["tldr"] = make_tldr(r)
     validate(r)
@@ -285,6 +285,9 @@ def main(argv: list | None = None) -> int:
     n.add_argument("--what", required=True)
     n.add_argument("--could-have", dest="could_have")
     n.add_argument("--no-fit", dest="no_fit")
+    n.add_argument("--worker", help="a subagent lane such as agent:haiku, to record its real timing")
+    n.add_argument("--latency", type=float, help="seconds the whole step took (with --worker)")
+    n.add_argument("--items", type=int, help="how many items the step covered (with --worker)")
     f = sub.add_parser("fit", help="print the closing Minions line for rows since a timestamp")
     f.add_argument("--since", type=float, default=0.0)
     a = ap.parse_args(argv)
@@ -293,7 +296,7 @@ def main(argv: list | None = None) -> int:
         return 2
     if a.cmd == "note":
         try:
-            r = note(a.what, a.could_have, a.no_fit)
+            r = note(a.what, a.could_have, a.no_fit, worker=a.worker, latency_s=a.latency, n_items=a.items)
         except LedgerRowError as e:
             print(e, file=sys.stderr)
             return 1
