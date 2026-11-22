@@ -50,7 +50,7 @@ WHY = {
 }
 _ROW_KEYS = {"ts", "id", "kind", "what", "task_class", "sensitive", "worker", "host", "card", "tried",
              "escalated_to", "check", "latency_s", "tokens", "tok_s", "why", "cost_est", "could_have", "no_fit",
-"error", "cloud", "rung", "urgency", "n_items", "confidence", "p_choice", "tldr"}
+             "error", "cloud", "rung", "urgency", "n_items", "confidence", "p_choice", "tldr"}
 _REQUIRED = {"ts", "id", "kind", "what", "tldr"}
 
 
