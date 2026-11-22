@@ -1049,3 +1049,8 @@ rightly does not rescue it. A model miss, not a checker fault, and not an invent
 - Latency: p50 48 s, p95 300 s (reported only).
 - The 2 wrong (f01, both repeats): the chunks worded the claim differently (one joined the date to "lifts up to 85 tonnes"), so the merged list held an unsupported near-duplicate next to the supported claim, and the scorer read the pair as contradictory. `claims.merge` matches reworded claims only above 75% shared content.
 - Verdict: **FAIL**, on the share correct (timeouts and the merge of reworded claims). The MCP wrapper is not added to `server.py`. The code in `tools.py` and its tests stay on the branch, unexposed. A retry would need a per-chunk timeout that skips the chunk instead of failing the call, and merging by containment rather than overlap; that is a new trial with its own criteria.
+
+
+## `route_options` (2026-11-22)
+
+Advice-only companion of `route_task`: after `route_task` names the kind of worker, `route_options` ranks concrete workers, estimates time and cost, and plans a split. Trial, criteria and results: [route-options-trial.md](route-options-trial.md). It reads the roster and the trial numbers of [cloud-vs-local](https://github.com/MartinTheGuitarMan/ai-henchmen) (branch `cloud-vs-local`); it routes cloud only for public classify.

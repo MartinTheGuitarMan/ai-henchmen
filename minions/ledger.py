@@ -26,7 +26,8 @@ from pathlib import Path
 from .errors import MinionError
 
 _IDENT = re.compile(r"^[A-Za-z0-9_.:\-]{1,64}$")
-KINDS = ("call", "note")
+KINDS = ("call", "note", "decision")
+URGENCY = ("now", "today", "whenever", "unknown")   # route_options decisions
 # Fixed vocabulary for `why` on call rows; the template turns each into a phrase. Notes use their own.
 WHY = {
     "route": "that is the route for this tool",
@@ -40,10 +41,16 @@ WHY = {
     "escalated": "the ladder moved up a level",
     "privacy_stop": "a private step may not go to a cloud model",
     "escalation_exhausted": "the ladder budget ran out",
+    # route_options decisions
+    "cheapest_adequate": "it is the cheapest adequate worker for the urgency",
+    "fastest_adequate": "it is the fastest adequate worker the urgency allows",
+    "free_queue": "a free worker can wait for it",
+    "only_allowed": "it is the only worker the privacy rules allow",
+    "none_allowed": "no worker is allowed for this step",
 }
 _ROW_KEYS = {"ts", "id", "kind", "what", "task_class", "sensitive", "worker", "host", "card", "tried",
              "escalated_to", "check", "latency_s", "tokens", "tok_s", "why", "cost_est", "could_have", "no_fit",
-             "error", "cloud", "rung", "tldr"}
+             "error", "cloud", "rung", "urgency", "tldr"}
 _REQUIRED = {"ts", "id", "kind", "what", "tldr"}
 
 
@@ -79,6 +86,11 @@ def make_tldr(r: dict) -> str:
         else:
             because, outcome = "it was not a minion step", "noted"
         return f"Did {r['what']} without a minion, because {because}; {outcome}."
+    if r["kind"] == "decision":
+        n = len(r.get("tried") or [])
+        because = WHY.get(r.get("why") or "none_allowed", WHY["none_allowed"])
+        return (f"Advised {r.get('worker') or 'no worker'} for {r['what']} ({r.get('urgency', 'unknown')}), "
+                f"because {because}; {n} option{'s' if n != 1 else ''} offered.")
     where = "on a cloud model" if r.get("cloud") else "locally"
     who = r.get("worker") or "no model"
     if r.get("rung"):
@@ -114,6 +126,8 @@ def validate(r: dict) -> dict:
               "error", "rung"):
         if r.get(k) is not None:
             _ident(r[k], k)
+    if r.get("urgency") is not None and r["urgency"] not in URGENCY:
+        raise LedgerRowError(f"urgency must be one of {URGENCY}")
     if r.get("why") is not None and r["why"] not in WHY:
         raise LedgerRowError(f"why must be one of {sorted(WHY)}")
     for k in ("ts", "latency_s", "tok_s", "cost_est"):
@@ -152,7 +166,7 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
         escalated_to: str | None = None, check: dict | None = None, latency_s: float | None = None,
         tokens: dict | None = None, why: str | None = None, cost_est: float | None = None,
         could_have: str | None = None, no_fit: str | None = None, error: str | None = None,
-        cloud: bool | None = None, rung: str | None = None, ts: float | None = None, write: bool = True) -> dict:
+        cloud: bool | None = None, rung: str | None = None, urgency: str | None = None, ts: float | None = None, write: bool = True) -> dict:
     """The one writer. Builds the id, the tok/s and the TLDR, validates, appends. Returns the row (even when the
     ledger is off or the write fails: logging must never break a caller)."""
     comp = (tokens or {}).get("completion")
@@ -162,7 +176,7 @@ def row(kind: str = "call", *, what: str, task_class: str | None = None, sensiti
          "latency_s": latency_s, "tokens": tokens,
          "tok_s": round(comp / latency_s, 1) if comp and latency_s else None,
          "why": why, "cost_est": cost_est, "could_have": could_have, "no_fit": no_fit, "error": error,
-         "cloud": cloud, "rung": rung}
+         "cloud": cloud, "rung": rung, "urgency": urgency}
     r = {k: v for k, v in r.items() if v is not None}
     r["tldr"] = make_tldr(r)
     validate(r)
