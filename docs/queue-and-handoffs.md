@@ -157,7 +157,7 @@ Not built, and risks: the model's own file tools are limited only by Claude Code
 
 ## Sandbox
 
-Built 2026-12-06 (owner: "Level 2 iso. A container sandbox. On the Mini"). `orchestra/sandbox.py`, CLI `orchestra/sandbox_cli.py`, tests `tests/test_sandbox.py` with `tests/fake_docker.py`, `tests/fake_colima.py` and a fake `vm_stat` (`tests/sandbox_fakes.py`); no test calls real docker, colima or claude. Rule: **model-written code runs only in the sandbox container: no network, no credentials, only the work tree mounted.**
+Built 2026-12-06 (owner: "Level 2 iso. A container sandbox.", for the night host). `orchestra/sandbox.py`, CLI `orchestra/sandbox_cli.py`, tests `tests/test_sandbox.py` with `tests/fake_docker.py`, `tests/fake_colima.py` and a fake `vm_stat` (`tests/sandbox_fakes.py`); no test calls real docker, colima or claude. Rule: **model-written code runs only in the sandbox container: no network, no credentials, only the work tree mounted.**
 
 Threat model:
 1. At authority 2 the model writes code and tests, and that code then runs; treat it as hostile.
