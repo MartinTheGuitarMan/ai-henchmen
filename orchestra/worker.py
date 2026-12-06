@@ -101,8 +101,9 @@ def system_prompt(h: dict) -> str:
     a = h["authority"]
     can = {0: "You may only read files (Read, Grep, Glob). Answer the question; change nothing.",
            1: "You may only read files (Read, Grep, Glob). Propose a plan or change as text; change nothing.",
-           2: "You may read and edit files in this work tree and run the test command and read-only git "
-              "(git status, git diff, git log)."}[a]
+           2: "You may read and edit files in this work tree and run read-only git (git status, git diff, git log). "
+              f"The only test command you may run is exactly: {' '.join(h.get('test_command', []))} "
+              "(run it from this directory, with nothing added in front of it)."}[a]
     return (f"Authority level {a} ({H.AUTHORITY[a]}). {can} You must not commit, push, merge, rebase, reset, switch "
             "branches, use the network or leave this directory; the harness makes the commit. Finish with one last line "
             "exactly in this form: TLDR: <what>, because <why>; <outcome>.")
@@ -339,6 +340,19 @@ def do_text_job(cfg: dict, h: dict) -> dict:
     return result(h, "done", tldr, [art])
 
 
+CODE_TLDR = re.compile(r"^TLDR: (\S[^\n]*?), because ([^\n]+?); [^\n]+\.$")
+
+
+def code_tldr(text: str, h: dict, diff: dict, tests: dict) -> str:
+    """The commit and result TLDR for a code job. What and why may come from the model's TLDR line; the outcome is
+    always the worker's own facts (tests it ran, files it counted, the commit it makes), never the model's claim."""
+    m = CODE_TLDR.match(model_tldr(text) or "")
+    what, why = (m.group(1), m.group(2)) if m else (f"Changed {diff['files']} file(s) for {h['id']}",
+                                                     "the handoff asked for it")
+    return (f"TLDR: {what}, because {why}; the harness ran the tests ({tests['passed']} passed, {tests['failed']} failed) "
+            f"and committed {diff['files']} file(s) on {h['branch']}.")
+
+
 def do_code_job(cfg: dict, h: dict) -> dict:
     wt, base = prepare_worktree(cfg, h)
     code = {"branch": h["branch"]}
@@ -353,8 +367,7 @@ def do_code_job(cfg: dict, h: dict) -> dict:
         return result(h, "failed", fixed_tldr(h, "empty_diff", False), **code)
     if tests["failed"]:
         return result(h, "failed", fixed_tldr(h, "tests_failed", False), **code)
-    tldr = model_tldr(text) or (f"TLDR: Changed {diff['files']} file(s) for {h['id']}, because the handoff asked for it; "
-                                f"{tests['passed']} test(s) passed.")
+    tldr = code_tldr(text, h, diff, tests)
     try:
         commit(wt, h, tldr)
     except WorkerFailed as e:

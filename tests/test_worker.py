@@ -243,14 +243,16 @@ def test_code_job_done_commits_and_never_pushes(env, monkeypatch):
     assert run(cfg, h) == 0
     r = out(tp)
     wt = repo.parent / "demo-wt-lane-a-fix"
-    assert r["status"] == "done" and r["branch"] == "lane-a/fix" and r["summary_tldr"] == TLDR
+    want = ("TLDR: Fixed the data file, because the check wanted ok; the harness ran the tests (1 passed, 0 failed) "
+            "and committed 1 file(s) on lane-a/fix.")
+    assert r["status"] == "done" and r["branch"] == "lane-a/fix" and r["summary_tldr"] == want
     assert r["tests"] == {"command": "python3 check.py", "passed": 1, "failed": 0}
     assert r["diff_stat"] == {"files": 1, "insertions": 1, "deletions": 1}      # .env.local is left out
     H.validate_result(r, H.validate_handoff(h))
     assert g(wt, "branch", "--show-current") == "lane-a/fix"
     assert g(repo, "rev-parse", "main") == g(wt, "rev-parse", "HEAD~1")        # branch from the repo's HEAD, main untouched
     msg = g(wt, "log", "-1", "--format=%B")
-    assert msg.splitlines()[0] == "Make the check pass" and TLDR in msg
+    assert msg.splitlines()[0] == "Make the check pass" and want in msg
     assert msg.rstrip().endswith("Co-Authored-By: Claude <noreply@anthropic.com>")
     assert g(wt, "status", "--porcelain") == "?? .env.local"
     assert subprocess.run(["git", "-C", str(remote), "branch", "-a"], capture_output=True, text=True).stdout.strip() == ""
@@ -399,3 +401,27 @@ def test_token_file_must_be_absolute():
     with pytest.raises(Exception):
         W.parse_worker({"worker": {"claude_bin": "/srv/bin/claude", "repos_root": "/srv/repos", "scratch_dir": "/srv/s",
                                    "token_file": "token"}})
+
+
+# ---- code TLDR: outcome from the harness, never the model's claim ----
+def test_code_tldr_replaces_the_models_outcome(env, monkeypatch):
+    cfg, tp, repo, _ = env
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "edit")
+    monkeypatch.setenv("FAKE_TLDR", "TLDR: Fixed the data file, because it was wrong; tests not run, nothing committed.")
+    run(cfg, code(tp, repo))
+    r = out(tp)
+    assert r["status"] == "done" and "nothing committed" not in r["summary_tldr"]
+    assert r["summary_tldr"].endswith("the harness ran the tests (1 passed, 0 failed) and committed 1 file(s) on lane-a/fix.")
+    assert r["summary_tldr"].startswith("TLDR: Fixed the data file, because it was wrong;")
+
+
+def test_code_tldr_without_model_line(env, monkeypatch):
+    cfg, tp, repo, _ = env
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "edit")
+    run(cfg, code(tp, repo))
+    assert out(tp)["summary_tldr"].startswith("TLDR: Changed 1 file(s) for job-1, because the handoff asked for it; the harness")
+
+
+def test_system_prompt_names_the_exact_test_command(env):
+    cfg, tp, repo, _ = env
+    assert "exactly: python3 check.py" in W.system_prompt(H.validate_handoff(code(tp, repo)))
