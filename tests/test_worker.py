@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from datetime import time as dtime
 from pathlib import Path
 
 import pytest
@@ -435,3 +436,86 @@ def test_system_prompt_names_the_exact_test_command(env):
     p = W.system_prompt(H.validate_handoff(code(tp, repo)))      # changed with the sandbox: the wrapper, not the command
     assert "run exactly this command, with nothing added: henchmen-sandbox-test" in p and "python3 check.py" in p
     assert "no shell" in p
+
+
+# ---- minions over MCP in worker jobs ----
+MCP_TOOLS = ["mcp__minions__summarize", "mcp__minions__classify", "mcp__minions__*"]
+
+
+def wcfg(cfg, **w):
+    raw = {"worker": {"claude_bin": FAKE, "repos_root": cfg["repos_root"], "scratch_dir": cfg["scratch_dir"],
+                      "deny_paths": cfg["deny_paths"], "timeout_s": 20, **w},
+           "sandbox": cfg["_fakes"].table}
+    return W.parse_worker(raw)
+
+
+def lists(v):
+    allowed = v[v.index("--allowedTools") + 1:v.index("--disallowedTools")]
+    s = json.loads(v[v.index("--settings") + 1])["permissions"]
+    return allowed, s["allow"]
+
+
+@pytest.mark.parametrize("bad", [{"mcp_tools": ["minions__summarize"]}, {"mcp_tools": ["mcp__minions"]},
+                                 {"mcp_tools": ["mcp__min ions__x"]}, {"mcp_tools": ["mcp__minions__a*"]},
+                                 {"mcp_tools": ["mcp____x"]}, {"mcp_tools": "mcp__minions__*"},
+                                 {"mcp_tools": ["mcp__minions__x;y"]}, {"mcp_windows": "7-22"},
+                                 {"mcp_windows": []}])
+def test_mcp_config_rejections(env, bad):
+    cfg = env[0]
+    with pytest.raises(BadConfig):
+        wcfg(cfg, mcp_config="/srv/mcp.json", **bad)
+
+
+def test_mcp_tools_and_windows_need_mcp_config(env):
+    cfg = env[0]
+    with pytest.raises(BadConfig):
+        wcfg(cfg, mcp_tools=["mcp__minions__*"])
+    with pytest.raises(BadConfig):
+        wcfg(cfg, mcp_windows="07:00-22:00")
+
+
+@pytest.mark.parametrize("authority", [0, 1, 2])
+def test_mcp_tools_allowed_at_every_level(env, monkeypatch, authority):
+    cfg, tp, repo, _ = env
+    c = wcfg(cfg, mcp_config="/srv/mcp.json", mcp_tools=MCP_TOOLS)
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "edit")
+    h = code(tp, repo) if authority == 2 else hand(tp, repo, authority=authority)
+    run(c, h)
+    v = argv(tp)["argv"]
+    allowed, settings_allow = lists(v)
+    assert allowed[-3:] == MCP_TOOLS and settings_allow == allowed
+    assert v[v.index("--mcp-config") + 1] == "/srv/mcp.json" and "--strict-mcp-config" in v
+    assert W.MCP_LINE in v[v.index("--append-system-prompt") + 1]
+
+
+def test_no_mcp_without_config(env):
+    cfg, tp, _, _ = env
+    run(cfg, hand(tp))
+    v = argv(tp)["argv"]
+    allowed, settings_allow = lists(v)
+    assert "--mcp-config" not in v and not any(x.startswith("mcp__") for x in allowed + settings_allow)
+    assert W.MCP_LINE not in v[v.index("--append-system-prompt") + 1]
+
+
+@pytest.mark.parametrize("now,on", [(dtime(12, 0), True), (dtime(7, 0), True), (dtime(22, 0), False),
+                                    (dtime(3, 0), False)])
+def test_mcp_window(env, monkeypatch, now, on):
+    cfg, tp, _, _ = env
+    c = wcfg(cfg, mcp_config="/srv/mcp.json", mcp_tools=MCP_TOOLS, mcp_windows="07:00-22:00")
+    monkeypatch.setattr(W, "_now", lambda: now)
+    run(c, hand(tp))
+    v = argv(tp)["argv"]
+    allowed, settings_allow = lists(v)
+    assert ("--mcp-config" in v) is on
+    assert any(x.startswith("mcp__") for x in allowed) is on
+    assert any(x.startswith("mcp__") for x in settings_allow) is on
+    assert (W.MCP_LINE in v[v.index("--append-system-prompt") + 1]) is on
+    assert "--strict-mcp-config" in v
+
+
+def test_mcp_windows_list(env, monkeypatch):
+    cfg = env[0]
+    c = wcfg(cfg, mcp_config="/srv/mcp.json", mcp_windows=["06:00-08:00", "12:00-13:00"])
+    for now, on in [(dtime(7, 0), True), (dtime(12, 30), True), (dtime(10, 0), False)]:
+        monkeypatch.setattr(W, "_now", lambda now=now: now)
+        assert W.mcp_on(c) is on

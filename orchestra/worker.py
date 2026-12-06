@@ -14,14 +14,20 @@ import signal
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from minions.errors import BadConfig, HandoffInvalid, MinionError, ResultRejected, WorkerBlocked, WorkerFailed
 from . import handoff as H
+from . import hosts as HO
 from . import sandbox as S
 
 WORKER_KEYS = {"claude_bin", "models", "default_model", "repos_root", "deny_paths", "timeout_s", "scratch_dir", "mcp_config",
-               "token_file"}
+               "token_file", "mcp_tools", "mcp_windows"}
+MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*__(?:[A-Za-z0-9_-]{1,64}|\*)$")
+MCP_LINE = ("Narrow text steps (summarize, classify, extract, tag, find_sensitive) go to the `minions` MCP tools first; "
+            "do them yourself only when those tools fail or do not fit.")
+_now = lambda: datetime.now().time()      # noqa: E731  (replaced in tests)
 SECRET_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
@@ -68,12 +74,37 @@ def parse_worker(raw: dict) -> dict:
     if isinstance(t, bool) or not isinstance(t, int) or not 1 <= t <= 86400:
         raise _bad("timeout_s must be an integer from 1 to 86400")
     mcp = w.get("mcp_config")
+    tools = w.get("mcp_tools", [])
+    if not isinstance(tools, list) or len(tools) > 100 or any(not isinstance(x, str) or not MCP_TOOL.match(x) for x in tools):
+        raise _bad("mcp_tools must be a list of 'mcp__<server>__<tool>' or 'mcp__<server>__*' (letters, digits, '_', '-')")
+    if tools and not mcp:
+        raise _bad("mcp_tools needs mcp_config")
+    wins = w.get("mcp_windows")
+    if wins is not None and not mcp:
+        raise _bad("mcp_windows needs mcp_config")
+    wins = [wins] if isinstance(wins, str) else wins
+    if wins is not None and (not isinstance(wins, list) or not wins):
+        raise _bad("mcp_windows must be a window like '07:00-22:00' or a non-empty list of them")
+    windows = [HO.parse_window(x, "[worker] mcp_windows") for x in wins] if wins is not None else None
     tok = w.get("token_file")
     return {"claude_bin": _abs(w["claude_bin"], "claude_bin"), "models": list(models), "default_model": default,
             "repos_root": os.path.realpath(_abs(w["repos_root"], "repos_root")),
             "deny_paths": [os.path.realpath(_abs(p, "deny_paths[]")) for p in deny], "timeout_s": t,
             "scratch_dir": _abs(w["scratch_dir"], "scratch_dir"), "mcp_config": _abs(mcp, "mcp_config") if mcp else None,
-            "token_file": _abs(tok, "token_file") if tok else None, "sandbox": S.parse_sandbox(raw)}
+            "token_file": _abs(tok, "token_file") if tok else None, "sandbox": S.parse_sandbox(raw),
+            "mcp_tools": list(tools), "mcp_windows": windows}
+
+
+def mcp_on(cfg: dict) -> bool:
+    """MCP is on for a job when `mcp_config` is set and, if `mcp_windows` is given, the job starts inside one of them
+    (outside, the host's local models are left alone for night experiments whose latency is measured)."""
+    if not cfg.get("mcp_config"):
+        return False
+    wins = cfg.get("mcp_windows")
+    if wins is None:
+        return True
+    now = _now()
+    return any(HO.in_window(now, w) for w in wins)
 
 
 def _inside(p: str, root: str) -> bool:
@@ -97,7 +128,7 @@ def build_prompt(h: dict) -> str:
             f"Done when:\n{_data(chr(10).join(h['done_when']))}\n")
 
 
-def system_prompt(h: dict) -> str:
+def system_prompt(h: dict, mcp: bool = False) -> str:
     a = h["authority"]
     can = {0: "You may only read files (Read, Grep, Glob). Answer the question; change nothing.",
            1: "You may only read files (Read, Grep, Glob). Propose a plan or change as text; change nothing.",
@@ -106,8 +137,9 @@ def system_prompt(h: dict) -> str:
               f"{' '.join(h.get('test_command', []))}, in an isolated container without network and prints the "
               "output)."}[a]
     return (f"Authority level {a} ({H.AUTHORITY[a]}). {can} You must not commit, push, merge, rebase, reset, switch "
-            "branches, use the network or leave this directory; the harness makes the commit. Finish with one last line "
-            "exactly in this form: TLDR: <what>, because <why>; <outcome>.")
+            "branches, use the network or leave this directory; the harness makes the commit. "
+            + (MCP_LINE + " " if mcp else "")
+            + "Finish with one last line exactly in this form: TLDR: <what>, because <why>; <outcome>.")
 
 
 def tools_for(h: dict) -> tuple:
@@ -120,6 +152,9 @@ def tools_for(h: dict) -> tuple:
 def build_argv(cfg: dict, h: dict) -> list:
     """The exact claude command line. The prompt goes in on stdin (the tool lists are variadic options)."""
     allowed, denied = tools_for(h)
+    mcp = mcp_on(cfg)
+    if mcp:
+        allowed = allowed + cfg.get("mcp_tools", [])
     denied = denied + [f"Read(/{p}/**)" for p in cfg["deny_paths"]]     # `//abs/path/**` is the absolute-path form
     if h["authority"] == 2 and cfg.get("sandbox"):
         st = cfg["sandbox"]["state_dir"]                   # the job context the wrapper reads lives here
@@ -129,9 +164,9 @@ def build_argv(cfg: dict, h: dict) -> list:
             "--permission-mode", "dontAsk", "--no-session-persistence", "--setting-sources", "user",
             "--allowedTools", *allowed, "--disallowedTools", *denied, "--settings", settings,
             "--strict-mcp-config"]
-    if cfg["mcp_config"]:
+    if mcp:
         argv += ["--mcp-config", cfg["mcp_config"]]
-    return argv + ["--append-system-prompt", system_prompt(h)]
+    return argv + ["--append-system-prompt", system_prompt(h, mcp)]
 
 
 def _env(extra: dict | None = None) -> dict:
