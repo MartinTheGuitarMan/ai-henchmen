@@ -110,3 +110,21 @@ class ResultRejected(HandoffInvalid):
 class QueueError(MinionError):
     """The pueue adapter could not do what was asked (pueue missing, refused, or unreadable output)."""
     code = "MINION_QUEUE"
+
+
+class WorkerBlocked(MinionError):
+    """The worker refused a handoff before running anything (privacy, paths, authority, a branch that exists)."""
+    code = "MINION_WORKER_BLOCKED"
+
+    def __init__(self, reason: str):
+        self.reason = reason     # a short identifier, also used in the result TLDR
+        super().__init__(reason)
+
+
+class WorkerFailed(MinionError):
+    """The worker ran a session and it did not end well (timeout, error, bad JSON, failing tests, empty diff)."""
+    code = "MINION_WORKER_FAILED"
+
+    def __init__(self, reason: str):
+        self.reason = reason     # a short identifier, also used in the result TLDR
+        super().__init__(reason)

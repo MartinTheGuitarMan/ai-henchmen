@@ -11,6 +11,7 @@ ai-henchmen = "minions.server:main"
 mcp-minions = "minions.server:main"   # old name, kept so existing client entries keep working
 henchmen-agent = "agents.__main__:main"
 henchmen-queue = "orchestra.cli:main"
+henchmen-worker = "orchestra.worker_cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
