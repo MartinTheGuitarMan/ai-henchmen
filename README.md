@@ -355,6 +355,14 @@ Status: trial. It is not routed by `route_task` until it passes the coding bench
 
 The runner pattern is adapted from `clink` in [PAL MCP Server](https://github.com/BeehiveInnovations/pal-mcp-server) (Apache-2.0); see [NOTICE](NOTICE).
 
+## Handoff queue (`henchmen-queue`, opt-in)
+
+Stage 3 of [docs/orchestration-design.md](docs/orchestration-design.md), trimmed: a closed handoff form, host lanes from a `hosts` config table, and a thin checked layer over the [pueue](https://github.com/Nukesor/pueue) task queue, so agents and sessions on two machines can hand work to each other. The authority ladder is enforced in code: 0 answer, 1 propose, 2 act locally on a `<lane>/<topic>` branch, 3 publish is **refused** (publishing stays with the human). A code job's result is rejected without a diff and a test result. It adds no MCP tool and changes no existing tool. New error codes: `MINION_HANDOFF`, `MINION_HANDOFF_REFUSED`, `MINION_RESULT_REJECTED`, `MINION_QUEUE`. Details, config and what is not built: [docs/queue-and-handoffs.md](docs/queue-and-handoffs.md); next trial's criteria: [docs/batch-split-trial.md](docs/batch-split-trial.md).
+
+```bash
+uv run henchmen-queue --config queue.toml check | plan handoff.json | submit handoff.json | status | result <id>
+```
+
 ## Run ledger
 
 Stage 1 of [docs/orchestration-design.md](docs/orchestration-design.md). One text-free JSON line per tool call, in `ledger.jsonl`: `MINION_LEDGER` (a file path) if set, else next to the `MINION_LOG` file, else off. `MINION_LOG` lines are unchanged. A row has the worker, the models tried, the model it escalated to, the code check result, latency, tokens, `why` (a fixed vocabulary: route, shortcut, quorum miss, check failed, failover, error), `cost_est` (0 for local calls; left out for cloud calls, because no rate table exists yet) and a TLDR built from a fixed template. The only writer is `ledger.row()`, which refuses unknown keys, free text and a hand-written TLDR (`MINION_LEDGER_ROW`). `minion_report` adds a `ledger` section when rows exist.
