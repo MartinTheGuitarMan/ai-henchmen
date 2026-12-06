@@ -14,13 +14,20 @@ import signal
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from minions.errors import BadConfig, HandoffInvalid, MinionError, ResultRejected, WorkerBlocked, WorkerFailed
 from . import handoff as H
+from . import hosts as HO
+from . import sandbox as S
 
 WORKER_KEYS = {"claude_bin", "models", "default_model", "repos_root", "deny_paths", "timeout_s", "scratch_dir", "mcp_config",
-               "token_file"}
+               "token_file", "mcp_tools", "mcp_windows"}
+MCP_TOOL = re.compile(r"^mcp__[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*__(?:[A-Za-z0-9_-]{1,64}|\*)$")
+MCP_LINE = ("Narrow text steps (summarize, classify, extract, tag, find_sensitive) go to the `minions` MCP tools first; "
+            "do them yourself only when those tools fail or do not fit.")
+_now = lambda: datetime.now().time()      # noqa: E731  (replaced in tests)
 SECRET_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
@@ -30,7 +37,6 @@ NET_DENY = ["WebFetch", "WebSearch", "Bash(curl:*)", "Bash(wget:*)", "Bash(ssh:*
 GIT_DENY = [f"Bash(git {c}:*)" for c in ("push", "commit", "merge", "rebase", "reset", "checkout", "worktree", "switch",
                                           "branch", "tag", "stash", "restore", "clean", "cherry-pick", "add", "am", "pull",
                                           "fetch", "remote", "config")]
-GIT_READ = ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"]
 EXCLUDE = (":(exclude,glob)**/.env*", ":(exclude,glob).claude/**", ":(exclude,glob).gemini/**")
 FALLBACK_IDENT = ["-c", "user.name=henchmen-worker", "-c", "user.email=henchmen-worker@users.noreply.invalid"]
 
@@ -68,12 +74,37 @@ def parse_worker(raw: dict) -> dict:
     if isinstance(t, bool) or not isinstance(t, int) or not 1 <= t <= 86400:
         raise _bad("timeout_s must be an integer from 1 to 86400")
     mcp = w.get("mcp_config")
+    tools = w.get("mcp_tools", [])
+    if not isinstance(tools, list) or len(tools) > 100 or any(not isinstance(x, str) or not MCP_TOOL.match(x) for x in tools):
+        raise _bad("mcp_tools must be a list of 'mcp__<server>__<tool>' or 'mcp__<server>__*' (letters, digits, '_', '-')")
+    if tools and not mcp:
+        raise _bad("mcp_tools needs mcp_config")
+    wins = w.get("mcp_windows")
+    if wins is not None and not mcp:
+        raise _bad("mcp_windows needs mcp_config")
+    wins = [wins] if isinstance(wins, str) else wins
+    if wins is not None and (not isinstance(wins, list) or not wins):
+        raise _bad("mcp_windows must be a window like '07:00-22:00' or a non-empty list of them")
+    windows = [HO.parse_window(x, "[worker] mcp_windows") for x in wins] if wins is not None else None
     tok = w.get("token_file")
     return {"claude_bin": _abs(w["claude_bin"], "claude_bin"), "models": list(models), "default_model": default,
             "repos_root": os.path.realpath(_abs(w["repos_root"], "repos_root")),
             "deny_paths": [os.path.realpath(_abs(p, "deny_paths[]")) for p in deny], "timeout_s": t,
             "scratch_dir": _abs(w["scratch_dir"], "scratch_dir"), "mcp_config": _abs(mcp, "mcp_config") if mcp else None,
-            "token_file": _abs(tok, "token_file") if tok else None}
+            "token_file": _abs(tok, "token_file") if tok else None, "sandbox": S.parse_sandbox(raw),
+            "mcp_tools": list(tools), "mcp_windows": windows}
+
+
+def mcp_on(cfg: dict) -> bool:
+    """MCP is on for a job when `mcp_config` is set and, if `mcp_windows` is given, the job starts inside one of them
+    (outside, the host's local models are left alone for night experiments whose latency is measured)."""
+    if not cfg.get("mcp_config"):
+        return False
+    wins = cfg.get("mcp_windows")
+    if wins is None:
+        return True
+    now = _now()
+    return any(HO.in_window(now, w) for w in wins)
 
 
 def _inside(p: str, root: str) -> bool:
@@ -97,38 +128,45 @@ def build_prompt(h: dict) -> str:
             f"Done when:\n{_data(chr(10).join(h['done_when']))}\n")
 
 
-def system_prompt(h: dict) -> str:
+def system_prompt(h: dict, mcp: bool = False) -> str:
     a = h["authority"]
     can = {0: "You may only read files (Read, Grep, Glob). Answer the question; change nothing.",
            1: "You may only read files (Read, Grep, Glob). Propose a plan or change as text; change nothing.",
-           2: "You may read and edit files in this work tree and run read-only git (git status, git diff, git log). "
-              f"The only test command you may run is exactly: {' '.join(h.get('test_command', []))} "
-              "(run it from this directory, with nothing added in front of it)."}[a]
+           2: "You may read and edit files in this work tree. You have no shell. To run the tests, run exactly this "
+              f"command, with nothing added: {S.WRAPPER} (it runs the job's fixed test command, "
+              f"{' '.join(h.get('test_command', []))}, in an isolated container without network and prints the "
+              "output)."}[a]
     return (f"Authority level {a} ({H.AUTHORITY[a]}). {can} You must not commit, push, merge, rebase, reset, switch "
-            "branches, use the network or leave this directory; the harness makes the commit. Finish with one last line "
-            "exactly in this form: TLDR: <what>, because <why>; <outcome>.")
+            "branches, use the network or leave this directory; the harness makes the commit. "
+            + (MCP_LINE + " " if mcp else "")
+            + "Finish with one last line exactly in this form: TLDR: <what>, because <why>; <outcome>.")
 
 
 def tools_for(h: dict) -> tuple:
     """(allowed, denied) tool lists for the handoff's authority."""
     if h["authority"] < 2:
         return list(READ_TOOLS), list(NO_WRITE)
-    cmd = " ".join(h["test_command"])
-    return [*READ_TOOLS, "Edit", "Write", f"Bash({cmd}:*)", *GIT_READ], [*GIT_DENY, *NET_DENY, "NotebookEdit"]
+    return [*READ_TOOLS, "Edit", "Write", f"Bash({S.WRAPPER})"], [*GIT_DENY, *NET_DENY, "NotebookEdit"]
 
 
 def build_argv(cfg: dict, h: dict) -> list:
     """The exact claude command line. The prompt goes in on stdin (the tool lists are variadic options)."""
     allowed, denied = tools_for(h)
+    mcp = mcp_on(cfg)
+    if mcp:
+        allowed = allowed + cfg.get("mcp_tools", [])
     denied = denied + [f"Read(/{p}/**)" for p in cfg["deny_paths"]]     # `//abs/path/**` is the absolute-path form
+    if h["authority"] == 2 and cfg.get("sandbox"):
+        st = cfg["sandbox"]["state_dir"]                   # the job context the wrapper reads lives here
+        denied += [f"Edit(/{st}/**)", f"Write(/{st}/**)"]
     settings = json.dumps({"permissions": {"allow": allowed, "deny": denied}})
     argv = [cfg["claude_bin"], "-p", "--output-format", "json", "--model", choose_model(cfg, h),
             "--permission-mode", "dontAsk", "--no-session-persistence", "--setting-sources", "user",
             "--allowedTools", *allowed, "--disallowedTools", *denied, "--settings", settings,
             "--strict-mcp-config"]
-    if cfg["mcp_config"]:
+    if mcp:
         argv += ["--mcp-config", cfg["mcp_config"]]
-    return argv + ["--append-system-prompt", system_prompt(h)]
+    return argv + ["--append-system-prompt", system_prompt(h, mcp)]
 
 
 def _env(extra: dict | None = None) -> dict:
@@ -209,7 +247,7 @@ def prepare_worktree(cfg: dict, h: dict) -> tuple:
     branch = h["branch"]
     if git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0:
         raise WorkerBlocked("branch_exists")
-    wt = os.path.join(cfg["repos_root"], f"{os.path.basename(repo)}-wt-{branch.replace('/', '-')}")
+    wt = S.worktree_path(cfg["repos_root"], repo, branch)
     if os.path.lexists(wt):
         raise WorkerBlocked("worktree_exists")
     if any(_inside(wt, d) for d in cfg["deny_paths"]):
@@ -233,8 +271,8 @@ def parse_claude(out: str) -> str:
     return d["result"]
 
 
-def run_claude(cfg: dict, h: dict, cwd: str) -> str:
-    p = run_limited(build_argv(cfg, h), cwd, cfg["timeout_s"], build_prompt(h), read_token(cfg))
+def run_claude(cfg: dict, h: dict, cwd: str, extra_env: dict | None = None) -> str:
+    p = run_limited(build_argv(cfg, h), cwd, cfg["timeout_s"], build_prompt(h), {**read_token(cfg), **(extra_env or {})})
     text = parse_claude(p.stdout)
     if p.returncode != 0:
         raise WorkerFailed("claude_exit")
@@ -263,14 +301,34 @@ def count_tests(out: str, rc: int) -> tuple:
     return passed, failed
 
 
-def run_tests(h: dict, wt: str, timeout: int) -> dict:
+def run_tests(sb: dict, h: dict, wt: str, image: str) -> dict:
+    """The worker's own test run, in the sandbox container (never on the host). Waits on the memory gate; a busy
+    sandbox or a container docker could not start fails the job (`sandbox_busy`, `sandbox_error`)."""
     cmd = h["test_command"]
-    try:
-        p = run_limited(cmd, wt, timeout)
-        passed, failed = count_tests(p.stdout + "\n" + p.stderr, p.returncode)
-    except (WorkerFailed, OSError):
-        passed, failed = 0, 1
+    S.wait_gate(sb)
+    rc, out = S.run_in_container(sb, wt, image, cmd, h["id"])
+    passed, failed = count_tests(out, rc)
     return {"command": " ".join(cmd), "passed": passed, "failed": failed}
+
+
+def wrapper_path_env() -> dict:
+    """PATH for the claude process at authority 2: the directory holding `henchmen-sandbox-test` (next to this
+    interpreter) first, then only the absolute entries of the inherited PATH (no `.` or relative entries, so a file the
+    model writes in its work tree can never shadow the wrapper)."""
+    d = os.path.dirname(sys.executable)
+    if not os.access(os.path.join(d, S.WRAPPER), os.X_OK):
+        raise WorkerBlocked("no_sandbox_wrapper")
+    rest = [p for p in os.environ.get("PATH", "").split(":") if p.startswith("/") and p != d]
+    return {"PATH": ":".join([d, *rest])}
+
+
+def gitfile(wt: str) -> str:
+    """The work tree's `.git` file. Host git reads it, so code that rewrote it could point git at a config it controls
+    (fsmonitor, hooks). It must be a plain file and is compared before every host git command after the model ran."""
+    p = os.path.join(wt, ".git")
+    if os.path.islink(p) or not os.path.isfile(p):
+        raise WorkerFailed("worktree_tampered")
+    return Path(p).read_text()
 
 
 def stage_and_stat(wt: str, base: str) -> dict:
@@ -354,11 +412,32 @@ def code_tldr(text: str, h: dict, diff: dict, tests: dict) -> str:
 
 
 def do_code_job(cfg: dict, h: dict) -> dict:
-    wt, base = prepare_worktree(cfg, h)
+    """Authority 2: gate, sandbox VM up and leased, image present, work tree, claude (whose only Bash is the wrapper),
+    the worker's own test run in the container, diff, commit; then release the lease (and maybe stop the VM)."""
+    sb = cfg.get("sandbox")
+    if not sb:
+        raise WorkerBlocked("no_sandbox")                  # fail closed: no sandbox, no code job
+    env = wrapper_path_env()
+    image = S.image_for(sb, os.path.realpath(h["repo"]))
+    with S.vm_lease(sb, h["id"]):
+        if not S.image_exists(sb, image):
+            raise WorkerBlocked("no_sandbox_image")
+        wt, base = prepare_worktree(cfg, h)
+        ctx = S.write_context(sb, h, wt, image, cfg["repos_root"], cfg["deny_paths"])
+        try:
+            return _code_steps(cfg, h, sb, wt, base, image, {**env, S.JOB_ENV: ctx})
+        finally:
+            Path(ctx).unlink(missing_ok=True)
+
+
+def _code_steps(cfg: dict, h: dict, sb: dict, wt: str, base: str, image: str, env: dict) -> dict:
     code = {"branch": h["branch"]}
     try:
-        text = run_claude(cfg, h, wt)
-        tests = run_tests(h, wt, cfg["timeout_s"])
+        before = gitfile(wt)
+        text = run_claude(cfg, h, wt, env)
+        tests = run_tests(sb, h, wt, image)
+        if gitfile(wt) != before:
+            raise WorkerFailed("worktree_tampered")
         diff = stage_and_stat(wt, base)
     except WorkerFailed as e:
         return result(h, "failed", fixed_tldr(h, e.reason, False), **code)
