@@ -11,6 +11,7 @@ from minions.errors import BadConfig
 from orchestra import handoff as H
 from orchestra import worker as W
 from orchestra import worker_cli
+from sandbox_fakes import Fakes
 
 FAKE = str(Path(__file__).resolve().parent / "fake_claude.py")
 TLDR = "TLDR: Fixed the data file, because the check wanted ok; the test passes."
@@ -38,8 +39,11 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_ARGV_OUT", str(tmp_path / "argv.json"))
     for k in ("FAKE_CLAUDE_MODE", "FAKE_TLDR", "FAKE_CONTENT"):
         monkeypatch.delenv(k, raising=False)
+    fakes = Fakes(tmp_path)
     cfg = W.parse_worker({"worker": {"claude_bin": FAKE, "repos_root": str(root), "scratch_dir": str(tmp_path / "scratch"),
-                                     "deny_paths": [str(secret)], "timeout_s": 20}})
+                                     "deny_paths": [str(secret)], "timeout_s": 20},
+                          "sandbox": fakes.table})
+    cfg["_fakes"] = fakes        # unknown to the worker; lets tests reach the fake docker/colima state
     return cfg, tmp_path, repo, secret
 
 
@@ -268,8 +272,12 @@ def test_code_argv_tools(env, monkeypatch):
     v = argv(tp)["argv"]
     allowed = v[v.index("--allowedTools") + 1:v.index("--disallowedTools")]
     denied = v[v.index("--disallowedTools") + 1:v.index("--settings")]
-    assert allowed == ["Read", "Grep", "Glob", "Edit", "Write", "Bash(python3 check.py:*)", "Bash(git status:*)",
-                       "Bash(git diff:*)", "Bash(git log:*)"]
+    # Changed with the sandbox: no host shell for the model at all (no test command, no read-only git); the one Bash
+    # rule is the exact-match wrapper, which ignores its arguments and runs the handoff's command in the container.
+    assert allowed == ["Read", "Grep", "Glob", "Edit", "Write", "Bash(henchmen-sandbox-test)"]
+    assert [x for x in allowed if x.startswith("Bash")] == ["Bash(henchmen-sandbox-test)"]
+    st = cfg["sandbox"]["state_dir"]
+    assert f"Edit(/{st}/**)" in denied and f"Write(/{st}/**)" in denied
     for c in ("push", "commit", "merge", "rebase", "reset", "checkout", "worktree"):
         assert f"Bash(git {c}:*)" in denied
     assert "WebFetch" in denied and "Bash(curl:*)" in denied
@@ -424,4 +432,6 @@ def test_code_tldr_without_model_line(env, monkeypatch):
 
 def test_system_prompt_names_the_exact_test_command(env):
     cfg, tp, repo, _ = env
-    assert "exactly: python3 check.py" in W.system_prompt(H.validate_handoff(code(tp, repo)))
+    p = W.system_prompt(H.validate_handoff(code(tp, repo)))      # changed with the sandbox: the wrapper, not the command
+    assert "run exactly this command, with nothing added: henchmen-sandbox-test" in p and "python3 check.py" in p
+    assert "no shell" in p
