@@ -4,7 +4,8 @@ import json, os, sys, time
 mode = os.environ.get("FAKE_CLAUDE_MODE", "answer")
 prompt = sys.stdin.read()
 if os.environ.get("FAKE_ARGV_OUT"):
-    open(os.environ["FAKE_ARGV_OUT"], "w").write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt}))
+    open(os.environ["FAKE_ARGV_OUT"], "w").write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt,
+                                                          "token": os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")}))
 tldr = os.environ.get("FAKE_TLDR", "")
 
 

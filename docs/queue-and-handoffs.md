@@ -127,6 +127,7 @@ deny_paths = ["/srv/repos/protected"] # anything inside makes the job blocked
 timeout_s = 1800
 scratch_dir = "/srv/scratch"          # authority 0/1 without a repo run in a fresh dir here
 # mcp_config = "/srv/mcp.json"        # optional; without it `--strict-mcp-config` means no MCP servers at all
+# token_file = "/srv/secrets/claude-token"  # optional; a long-lived token from `claude setup-token`, see below
 ```
 
 What each level may do:
@@ -142,6 +143,7 @@ Harness details:
 - Flags used (all listed by `claude --help`): `-p`, `--output-format json`, `--model`, `--permission-mode dontAsk` (anything not allowed is denied, no prompts), `--no-session-persistence`, `--setting-sources user` (project settings and hooks in the repo are not loaded), `--allowedTools`, `--disallowedTools`, `--settings` (the same allow and deny lists as JSON, plus `Read(//<deny path>/**)` per deny path), `--strict-mcp-config` and optional `--mcp-config`.
 - Model: `needs.model` if it is in `models`, else `default_model`. `opus` is only used when listed.
 - Refused (`blocked`, nothing run): authority 3, `restricted`, a lane whose `allows` lacks the handoff's class (the worker only checks it, never relaxes it; Claude is a cloud model), `repo` or a path-like input outside `repos_root` or inside `deny_paths` (symlinks resolved), a repo that is not a git work tree top level, an existing branch or work tree path. A handoff that fails validation but still names a valid `id` and `results_to` gets a `blocked` result too.
+- Login: an interactive login expires and a headless worker cannot renew it. Make a long-lived token once with `claude setup-token` (needs a Claude subscription), save it in a file only the worker's user can read (`umask 077`), and name it in `token_file`. The worker reads it per job and passes it as `CLAUDE_CODE_OAUTH_TOKEN` to the `claude` process only. Inherited `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from every child environment (git, the worker's own test run). The token is never logged or put in a result; an unreadable or malformed file fails the job with `token_unreadable`. Put the token file inside a `deny_paths` entry so the model cannot read it. Limit: at authority 2 the model's own test command runs inside the claude process and inherits its environment, so code the model wrote could read the token; a separate OS user or a container is the real fix (not built).
 - `failed`: timeout (the whole process group is killed), `is_error` true, bad JSON, a non-zero exit, an empty answer, failing tests, an empty diff, a failed commit. The reason is an identifier in the TLDR (`because timeout;`), and the codes `MINION_WORKER_BLOCKED` and `MINION_WORKER_FAILED` name the two classes.
 - Commit message: `<goal, at most 72 characters>`, blank line, the TLDR line, blank line, `Co-Authored-By: Claude <noreply@anthropic.com>`. The TLDR is the model's last line if it matches the result TLDR format, else one the worker composes. Hooks are off for the commit.
 - Ledger: the queue writes the job row; the worker adds nothing text-bearing.

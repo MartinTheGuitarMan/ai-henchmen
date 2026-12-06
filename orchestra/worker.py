@@ -19,7 +19,10 @@ from pathlib import Path
 from minions.errors import BadConfig, HandoffInvalid, MinionError, ResultRejected, WorkerBlocked, WorkerFailed
 from . import handoff as H
 
-WORKER_KEYS = {"claude_bin", "models", "default_model", "repos_root", "deny_paths", "timeout_s", "scratch_dir", "mcp_config"}
+WORKER_KEYS = {"claude_bin", "models", "default_model", "repos_root", "deny_paths", "timeout_s", "scratch_dir", "mcp_config",
+               "token_file"}
+SECRET_ENV = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 MODEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 READ_TOOLS = ["Read", "Grep", "Glob"]
 NO_WRITE = ["Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
@@ -65,10 +68,12 @@ def parse_worker(raw: dict) -> dict:
     if isinstance(t, bool) or not isinstance(t, int) or not 1 <= t <= 86400:
         raise _bad("timeout_s must be an integer from 1 to 86400")
     mcp = w.get("mcp_config")
+    tok = w.get("token_file")
     return {"claude_bin": _abs(w["claude_bin"], "claude_bin"), "models": list(models), "default_model": default,
             "repos_root": os.path.realpath(_abs(w["repos_root"], "repos_root")),
             "deny_paths": [os.path.realpath(_abs(p, "deny_paths[]")) for p in deny], "timeout_s": t,
-            "scratch_dir": _abs(w["scratch_dir"], "scratch_dir"), "mcp_config": _abs(mcp, "mcp_config") if mcp else None}
+            "scratch_dir": _abs(w["scratch_dir"], "scratch_dir"), "mcp_config": _abs(mcp, "mcp_config") if mcp else None,
+            "token_file": _abs(tok, "token_file") if tok else None}
 
 
 def _inside(p: str, root: str) -> bool:
@@ -125,16 +130,34 @@ def build_argv(cfg: dict, h: dict) -> list:
     return argv + ["--append-system-prompt", system_prompt(h)]
 
 
-def _env() -> dict:
-    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+def _env(extra: dict | None = None) -> dict:
+    """Inherited environment without GIT_* and without any Claude or Anthropic credential; `extra` is added on top
+    (only the claude process gets the token, never git or the worker's own test run)."""
+    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in SECRET_ENV}
     e["GIT_TERMINAL_PROMPT"] = "0"
+    e.update(extra or {})
     return e
 
 
-def run_limited(argv: list, cwd: str, timeout: int, stdin: str | None = None) -> subprocess.CompletedProcess:
+def read_token(cfg: dict) -> dict:
+    """{TOKEN_ENV: token} from `token_file` (a long-lived token from `claude setup-token`), or {} when not configured.
+    The token is never logged or put in a result."""
+    if not cfg.get("token_file"):
+        return {}
+    try:
+        tok = Path(cfg["token_file"]).read_text().strip()
+    except OSError:
+        raise WorkerFailed("token_unreadable") from None
+    if not tok or any(c.isspace() for c in tok):
+        raise WorkerFailed("token_unreadable")
+    return {TOKEN_ENV: tok}
+
+
+def run_limited(argv: list, cwd: str, timeout: int, stdin: str | None = None,
+                extra_env: dict | None = None) -> subprocess.CompletedProcess:
     """No shell, own process group; on timeout the whole group is killed."""
     p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_env(), start_new_session=True)
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_env(extra_env), start_new_session=True)
     try:
         out, err = p.communicate(stdin, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -210,7 +233,7 @@ def parse_claude(out: str) -> str:
 
 
 def run_claude(cfg: dict, h: dict, cwd: str) -> str:
-    p = run_limited(build_argv(cfg, h), cwd, cfg["timeout_s"], build_prompt(h))
+    p = run_limited(build_argv(cfg, h), cwd, cfg["timeout_s"], build_prompt(h), read_token(cfg))
     text = parse_claude(p.stdout)
     if p.returncode != 0:
         raise WorkerFailed("claude_exit")

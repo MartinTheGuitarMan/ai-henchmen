@@ -361,3 +361,41 @@ def test_cli_exit_codes(env, tmp_path, monkeypatch):
     assert worker_cli.main([str(tp / "missing.json")]) == 1
     monkeypatch.delenv("MINION_CONFIG")
     assert worker_cli.main([str(f)]) == 1
+
+
+# ---- long-lived token ----
+def test_token_file_goes_only_to_claude(env, monkeypatch):
+    cfg, tp, _, _ = env
+    tf = tp / "token"
+    tf.write_text("tok-abc123\n")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "inherited-should-not-pass")
+    run({**cfg, "token_file": str(tf)}, hand(tp))
+    a = argv(tp)
+    assert a["token"] == "tok-abc123"
+    assert "tok-abc123" not in json.dumps(a["argv"]) and "tok-abc123" not in json.dumps(out(tp))
+
+
+def test_inherited_credentials_are_stripped(env, monkeypatch):
+    cfg, tp, _, _ = env
+    for k in W.SECRET_ENV:
+        monkeypatch.setenv(k, "x")
+    run(cfg, hand(tp))
+    assert argv(tp)["token"] is None
+    assert not any(k in W._env() for k in W.SECRET_ENV)
+
+
+@pytest.mark.parametrize("content", ["", "two words", None])
+def test_bad_or_missing_token_file_fails(env, content):
+    cfg, tp, _, _ = env
+    tf = tp / "token"
+    if content is not None:
+        tf.write_text(content)
+    run({**cfg, "token_file": str(tf)}, hand(tp))
+    r = out(tp)
+    assert r["status"] == "failed" and "token_unreadable" in r["summary_tldr"]
+
+
+def test_token_file_must_be_absolute():
+    with pytest.raises(Exception):
+        W.parse_worker({"worker": {"claude_bin": "/srv/bin/claude", "repos_root": "/srv/repos", "scratch_dir": "/srv/s",
+                                   "token_file": "token"}})
