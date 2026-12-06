@@ -32,7 +32,7 @@ Closed: an unknown key is an error. Required keys:
 | `privacy_class` | `low`, `personal` or `restricted` (the ontology's classes) |
 | `submitted_by` | identifier of the agent or session |
 
-Optional: `needs` (`model`, `mem_gb`, `sandbox`, each optional, closed), `after` (job ids, all must be already submitted), and `branch` (required for authority 2, forbidden otherwise).
+Optional: `needs` (`model`, `mem_gb`, `sandbox`, each optional, closed), `after` (job ids, all must be already submitted), `branch` (required for authority 2, forbidden otherwise), `repo` (absolute plain path; required for authority 2, optional below it: the work tree the job uses) and `test_command` (list of 1-20 plain argument words, no spaces, quotes, colons or shell characters; required for authority 2, forbidden otherwise). Added 2026-12-06 for the worker; the queue only checks their shape, the worker checks the paths.
 
 Deviation from the brief: the brief's key list had no `branch`, but it also says authority 2 jobs must name one, so `branch` is the one added key. A *code job* is defined as authority 2.
 
