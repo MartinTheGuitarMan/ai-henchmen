@@ -176,6 +176,19 @@ def validate_result(r, handoff: dict) -> dict:
     return r
 
 
+def enforce_ladder(h: dict) -> dict:
+    """Last check before anything is queued, run again on the already-validated form so no caller can skip it:
+    authority 3 is refused, authority 2 needs a `<lane>/<topic>` branch, lower rungs carry no branch."""
+    a = h.get("authority")
+    if a == 3:
+        raise HandoffRefused("authority 3 (publish) is never queued; publishing stays with the human")
+    if a == 2:
+        check_branch(h.get("branch"), h.get("lane"))
+    elif h.get("branch") is not None:
+        raise HandoffInvalid("branch is only for authority 2 code jobs")
+    return h
+
+
 def failed_result(handoff: dict, why: str) -> dict:
     """A result the adapter writes itself when the worker produced none (or an invalid one). Fixed text only."""
     return {"id": handoff["id"], "status": "failed", "artifacts": [],

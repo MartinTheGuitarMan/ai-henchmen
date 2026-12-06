@@ -107,6 +107,17 @@ def test_noncode_job_cannot_carry_code_fields():
         H.validate_result({**r, "tests": {"command": "x", "passed": 1, "failed": 0}}, h)
 
 
+def test_enforce_ladder_rechecks_validated_forms():
+    c = H.validate_handoff(CODE)
+    assert H.enforce_ladder(c) is c
+    with pytest.raises(HandoffRefused):
+        H.enforce_ladder({**c, "authority": 3})
+    with pytest.raises(HandoffInvalid):
+        H.enforce_ladder({**c, "branch": "main"})
+    with pytest.raises(HandoffInvalid):
+        H.enforce_ladder({**H.validate_handoff(BASE), "branch": "lane-a/x"})
+
+
 def test_failed_result_helper_is_valid():
     h = H.validate_handoff(copy.deepcopy(CODE))
     assert H.validate_result(H.failed_result(h, "the worker wrote no result"), h)["status"] == "failed"
