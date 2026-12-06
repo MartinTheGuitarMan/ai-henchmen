@@ -59,7 +59,8 @@ def hand(tmp_path, i, **kw):
 
 
 def code(tmp_path, i, **kw):
-    return hand(tmp_path, i, authority=2, branch="lane-a/topic", **kw)
+    return hand(tmp_path, i, authority=2, branch="lane-a/topic", repo="/srv/repos/demo",
+                test_command=["python", "-m", "pytest", "-q"], **kw)
 
 
 def write_result(h, **kw):

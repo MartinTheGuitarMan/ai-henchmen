@@ -32,7 +32,7 @@ Closed: an unknown key is an error. Required keys:
 | `privacy_class` | `low`, `personal` or `restricted` (the ontology's classes) |
 | `submitted_by` | identifier of the agent or session |
 
-Optional: `needs` (`model`, `mem_gb`, `sandbox`, each optional, closed), `after` (job ids, all must be already submitted), and `branch` (required for authority 2, forbidden otherwise).
+Optional: `needs` (`model`, `mem_gb`, `sandbox`, each optional, closed), `after` (job ids, all must be already submitted), `branch` (required for authority 2, forbidden otherwise), `repo` (absolute plain path; required for authority 2, optional below it: the work tree the job uses) and `test_command` (list of 1-20 plain argument words, no spaces, quotes, colons or shell characters; required for authority 2, forbidden otherwise). Added 2026-12-06 for the worker; the queue only checks their shape, the worker checks the paths.
 
 Deviation from the brief: the brief's key list had no `branch`, but it also says authority 2 jobs must name one, so `branch` is the one added key. A *code job* is defined as authority 2.
 
@@ -109,9 +109,52 @@ uv run henchmen-queue --config queue.toml result <id>
 
 All pueue calls use a fixed argument list with `subprocess` and no shell, with `-c <path>` given explicitly. Handoff text only travels inside the stored JSON file.
 
+## Worker (`henchmen-worker`)
+
+Built 2026-12-06 (owner: "Build the worker"). `orchestra/worker.py`, CLI `orchestra/worker_cli.py`, tests `tests/test_worker.py` with `tests/fake_claude.py` (the real `claude` is never called by a test). Use it as a lane runner: `runner = ["henchmen-worker", "--config", "/srv/queue.toml"]`; the queue appends the handoff path. It runs `claude -p --output-format json` headless, once per handoff, and writes the result form to `results_to`. Exit code 0 whenever a result file was written (the queue reads it), 1 only if none could be written.
+
+Rule: **the worker writes the result, runs the tests and makes the commit; the model never commits, pushes or merges.**
+
+Config, a `[worker]` table in the same file (unknown keys are errors):
+
+```toml
+[worker]
+claude_bin = "/srv/bin/claude"        # absolute
+models = ["haiku", "sonnet"]          # allowed list; "opus" only if listed here AND the handoff asks via needs.model
+default_model = "sonnet"              # never opus
+repos_root = "/srv/repos"             # every repo and path a job touches must be inside
+deny_paths = ["/srv/repos/protected"] # anything inside makes the job blocked
+timeout_s = 1800
+scratch_dir = "/srv/scratch"          # authority 0/1 without a repo run in a fresh dir here
+# mcp_config = "/srv/mcp.json"        # optional; without it `--strict-mcp-config` means no MCP servers at all
+# token_file = "/srv/secrets/claude-token"  # optional; a long-lived token from `claude setup-token`, see below
+```
+
+What each level may do:
+
+| level | cwd | model tools | worker does |
+|---|---|---|---|
+| 0 answer, 1 propose | `repo` if given, else a fresh scratch dir | `Read Grep Glob` only; `Edit Write NotebookEdit Bash WebFetch WebSearch` denied | saves the final text as `<id>.answer.md` or `<id>.proposal.md` next to `results_to`, lists it in `artifacts` |
+| 2 act locally | a new work tree `<repos_root>/<repo-name>-wt-<branch with / as ->` on the new `branch`, from the repo's HEAD | `Read Grep Glob Edit Write`, `Bash` only for the `test_command` and `git status/diff/log`; denied: git push, commit, merge, rebase, reset, checkout, worktree (and switch, branch, tag, stash, restore, clean, cherry-pick, add, am, pull, fetch, remote, config), curl, wget, ssh, scp, nc, web tools | runs `test_command` itself (no shell, timeout), stages the work (leaving out `.env*`, `.claude/`, `.gemini/`), counts the diff with `git diff --cached --numstat`, commits only if the diff is non-empty and the tests pass |
+| 3 publish | never | refused (`blocked`) | never pushes or merges at any level; the work tree is left for review |
+
+Harness details:
+- Prompt: built by the worker; `goal`, `inputs` and `done_when` go in as data inside `<data>` tags, a `</data>` in the text is neutralised (any case). It goes in on stdin, because the tool lists are variadic options. `--append-system-prompt` states the level, what is allowed, that the model must not commit or push, and that it ends with `TLDR: <what>, because <why>; <outcome>.`
+- Flags used (all listed by `claude --help`): `-p`, `--output-format json`, `--model`, `--permission-mode dontAsk` (anything not allowed is denied, no prompts), `--no-session-persistence`, `--setting-sources user` (project settings and hooks in the repo are not loaded), `--allowedTools`, `--disallowedTools`, `--settings` (the same allow and deny lists as JSON, plus `Read(//<deny path>/**)` per deny path), `--strict-mcp-config` and optional `--mcp-config`.
+- Model: `needs.model` if it is in `models`, else `default_model`. `opus` is only used when listed.
+- Refused (`blocked`, nothing run): authority 3, `restricted`, a lane whose `allows` lacks the handoff's class (the worker only checks it, never relaxes it; Claude is a cloud model), `repo` or a path-like input outside `repos_root` or inside `deny_paths` (symlinks resolved), a repo that is not a git work tree top level, an existing branch or work tree path. A handoff that fails validation but still names a valid `id` and `results_to` gets a `blocked` result too.
+- Login: an interactive login expires and a headless worker cannot renew it. Make a long-lived token once with `claude setup-token` (needs a Claude subscription), save it in a file only the worker's user can read (`umask 077`), and name it in `token_file`. The worker reads it per job and passes it as `CLAUDE_CODE_OAUTH_TOKEN` to the `claude` process only. Inherited `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from every child environment (git, the worker's own test run). The token is never logged or put in a result; an unreadable or malformed file fails the job with `token_unreadable`. Put the token file inside a `deny_paths` entry so the model cannot read it. Limit: at authority 2 the model's own test command runs inside the claude process and inherits its environment, so code the model wrote could read the token; a separate OS user or a container is the real fix (not built).
+- `failed`: timeout (the whole process group is killed), `is_error` true, bad JSON, a non-zero exit, an empty answer, failing tests, an empty diff, a failed commit. The reason is an identifier in the TLDR (`because timeout;`), and the codes `MINION_WORKER_BLOCKED` and `MINION_WORKER_FAILED` name the two classes.
+- Commit message: `<goal, at most 72 characters>`, blank line, the TLDR line, blank line, `Co-Authored-By: Claude <noreply@anthropic.com>`. The TLDR is the model's last line if it matches the result TLDR format, else one the worker composes. Hooks are off for the commit.
+- Ledger: the queue writes the job row; the worker adds nothing text-bearing.
+
+Deviations from the brief: `repo` is checked as an absolute path (the schema stays plain-characters-only), `test_command` words may not contain `:` (the tool pattern uses it); the test command's `Bash` pattern is a prefix match (`Bash(<command>:*)`), so extra arguments are possible but compound commands are not; `--setting-sources user` and `--permission-mode dontAsk` were added beyond the brief; denied git commands were extended; a lane's `allows` is checked when the config also has a `hosts` table.
+
+Not built, and risks: no sandbox beyond Claude Code's own permissions (the `Read` deny rules for protected paths are defence in depth, and a model that can `Read` can read outside the work tree unless the permission system stops it); the model's `Edit` and `Write` are limited to the work tree by Claude Code, not by us; test commands run with the worker's own rights and can do anything the repo's tests do; staged files are limited only by `.gitignore` and the three excluded patterns (other secrets are not detected); the commit uses a fallback identity when the repo has none; no retry, no cleanup of work trees or scratch dirs, no token or cost cap, no check of the model's claims beyond tests and diff. The real `claude` flags were checked against `claude --help` only, never run.
+
 ## Tests
 
-`tests/test_handoff.py`, `tests/test_hosts.py`, `tests/test_queue.py`, `tests/test_queue_cli.py`, with `tests/fake_pueue.py` standing in for pueue. No test calls the real pueue or ssh. Because only the fake was used, the exact pueue v4 flags (`add --after`, `parallel -g`, `--print-task-id`) and the JSON status shape are **not yet verified against a real daemon**; do that once before relying on it.
+`tests/test_handoff.py`, `tests/test_hosts.py`, `tests/test_queue.py`, `tests/test_queue_cli.py`, `tests/test_worker.py`, with `tests/fake_pueue.py` standing in for pueue. No test calls the real pueue or ssh. Because only the fake was used, the exact pueue v4 flags (`add --after`, `parallel -g`, `--print-task-id`) and the JSON status shape are **not yet verified against a real daemon**; do that once before relying on it.
 
 ## What is NOT built
 
@@ -121,7 +164,7 @@ All pueue calls use a fixed argument list with `subprocess` and no shell, with `
 - No cancel, retry, pause or resume command (use `pueue` directly).
 - No bench-launcher job type, no `model_present` or `memory_free` dependencies, no role cards (stages 3 and 4 of the design stay open).
 - No continuous priority-holder enforcement (only at submit and status).
-- No automatic worker: `runner` is whatever you configure; this repo ships none.
+- The worker is built (see above) but has only run against a fake `claude`; nothing here has been run live.
 
 ## Conflicts with the design doc
 

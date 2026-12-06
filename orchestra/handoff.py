@@ -19,10 +19,11 @@ ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 LANE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 PATH = re.compile(r"^[A-Za-z0-9_./-]{1,300}$")
 TOPIC = re.compile(r"^[a-z0-9][a-z0-9._-]{0,48}$")
+WORD = re.compile(r"^[A-Za-z0-9_./=@+-]{1,100}$")    # a test-command word: no spaces, quotes, colons or shell characters
 TLDR = re.compile(r"^TLDR: \S[^\n]*, because [^\n]+; [^\n]+\.$")
 
 _REQUIRED = ("id", "goal", "inputs", "done_when", "authority", "lane", "results_to", "privacy_class", "submitted_by")
-_OPTIONAL = ("needs", "after", "branch")
+_OPTIONAL = ("needs", "after", "branch", "repo", "test_command")
 _NEEDS = ("model", "mem_gb", "sandbox")
 _RESULT_KEYS = ("id", "status", "summary_tldr", "artifacts", "branch", "diff_stat", "tests")
 
@@ -117,6 +118,22 @@ def validate_handoff(h) -> dict:
         out["branch"] = check_branch(b, out["lane"])
     elif b is not None:
         raise HandoffInvalid("branch is only for authority 2 code jobs")
+    if "repo" in h:
+        r = h["repo"]
+        if not isinstance(r, str) or not r.startswith("/") or not PATH.match(r) or ".." in r.split("/"):
+            raise HandoffInvalid("repo must be an absolute plain path (letters, digits, '_', '.', '/', '-'; no '..')")
+        out["repo"] = r
+    elif a == 2:
+        raise HandoffInvalid("an authority 2 job must name its repo")
+    if "test_command" in h:
+        t = h["test_command"]
+        if a != 2:
+            raise HandoffInvalid("test_command is only for authority 2 code jobs")
+        if not isinstance(t, list) or not 1 <= len(t) <= 20 or any(not isinstance(w, str) or not WORD.match(w) for w in t):
+            raise HandoffInvalid("test_command must be 1-20 plain argument words (no spaces, quotes or shell characters)")
+        out["test_command"] = list(t)
+    elif a == 2:
+        raise HandoffInvalid("an authority 2 job must give a test_command")
     return out
 
 

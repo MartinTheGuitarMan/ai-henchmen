@@ -11,6 +11,7 @@ BASE = {"id": "job-1", "goal": "Summarise the notes", "inputs": ["notes/a.txt"],
         "authority": 1, "lane": "lane-a", "results_to": "results/job-1.json", "privacy_class": "low",
         "submitted_by": "session-x"}
 CODE = {**BASE, "id": "job-2", "authority": 2, "branch": "lane-a/fix-parser",
+        "repo": "/srv/repos/parser", "test_command": ["python", "-m", "pytest", "-q"],
         "needs": {"model": "small-coder", "mem_gb": 8, "sandbox": True}, "after": ["job-1"]}
 TLDR = "TLDR: Fixed the parser, because it dropped commas; tests pass."
 
@@ -59,6 +60,29 @@ def test_branch_rule(branch):
         h["branch"] = branch
     with pytest.raises(HandoffInvalid):
         H.validate_handoff(h)
+
+
+@pytest.mark.parametrize("kw", [
+    {"repo": None}, {"test_command": None}, {"repo": "relative/dir"}, {"repo": "/srv/../etc"}, {"repo": "/srv/a b"},
+    {"repo": 3}, {"test_command": []}, {"test_command": "pytest -q"}, {"test_command": ["pytest", "-q; rm"]},
+    {"test_command": ["pytest", ""]}, {"test_command": ["a:b"]}, {"test_command": ["x"] * 21},
+])
+def test_repo_and_test_command_rules(kw):
+    h = {**CODE}
+    for k, v in kw.items():
+        if v is None:
+            del h[k]
+        else:
+            h[k] = v
+    with pytest.raises(HandoffInvalid):
+        H.validate_handoff(h)
+
+
+def test_repo_ok_below_authority_2_but_test_command_is_not():
+    h = H.validate_handoff(ok(repo="/srv/repos/notes"))
+    assert h["repo"] == "/srv/repos/notes" and "test_command" not in h
+    with pytest.raises(HandoffInvalid):
+        H.validate_handoff(ok(repo="/srv/repos/notes", test_command=["pytest"]))
 
 
 def test_code_handoff_ok():
