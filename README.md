@@ -31,6 +31,7 @@ The idea is "strong system, slim model": a small model is fine at reading and re
 | `check_claims(text, source, hint="")` | Splits `text` into claims and marks each supported or not against `source`. A supported claim carries a quote found in the source (case, punctuation and number separators ignored; a quote not found downgrades that claim to unsupported with `flag: quote_not_found`) and may use only numbers and names the source has; a claim of the text that was left out fails the call. Trial tool: see [docs/tool-trials.md](docs/tool-trials.md). |
 | `commit_message(diff, hint="")` | Drafts `{"subject", "body"}` for a git diff (up to 12000 characters). The subject is at most 72 characters, imperative and without a final period; every file the message names must be in the diff. Trial tool: see [docs/tool-trials.md](docs/tool-trials.md). |
 | `commit_message_staged(folder, hint="")` | Same as `commit_message`, but reads the staged diff of a git work tree itself (`git diff --cached`, one fixed read: no shell, no caller options, binary files skipped and listed, a diff over 12000 characters or an empty stage refused). Returns `{"subject", "body", "files", "skipped"}`. Always local (no `sensitive` parameter). Trial tool: see [docs/tool-trials.md](docs/tool-trials.md). |
+| `commit_message_files(folder, range, hint="")` | Same as `commit_message`, for a commit range of a git work tree (`BASE..HEAD`, or one base ref): one fixed `git diff` between the merge base and the head, up to 150000 characters, binary files skipped and listed. Returns `{"subject", "body", "files", "skipped", "commits", "steps"}`, checked like `commit_message`. Always local (no `sensitive` parameter). |
 | `privacy_class_of(path)` | Privacy class (`low`, `personal` or `restricted`) of a path, from the optional map file `MINION_PRIVACY_MAP` (default `~/.config/minions/privacy-map.json`, format `{"version": 1, "default": "personal", "paths": [{"path": "/absolute/path", "class": "low"}]}`). Script only, no model: real path, longest match on path boundaries, unlabelled = the map default. Returns `{"path", "class", "matched", "map"}`. The map can only tighten: plain-text tools take an optional `source_path`, path-aware tools check their own path, and a non-`low` source keeps the call local whatever `sensitive` says. No map file changes nothing; a corrupt map treats everything as `personal`. Trial tool: see [docs/tool-trials.md](docs/tool-trials.md). |
 | `route_task(task, sensitive=true)` | Advises which worker should take a task: `minion_tool`, `script`, `haiku`, `sonnet`, `top_model` or `ask_human`, with a confidence. Returns `{"route", "confidence", "model_route", "escalated", "reason", "model"}`. A decision model (or a fast one) picks; code checks it is a valid route; low confidence, a bad reply or a failed call goes up to `top_model`, never down. Advice only, nothing is run; the only input is the task text. Borrows the `classify` route. Trial tool: see [docs/tool-trials.md](docs/tool-trials.md). |
 | `route_options(kind, n_items=1, sensitive=true, urgency, hard=false, context, source_path, privacy_class)` | Advises which WORKER should take a step or a batch: two or three ranked options (minion or agent; Air, Mini, cloud or subagent) with time (ledger p50/p95, else the trial table), cost, measured quality and privacy status, one plain line, and a parallel split plan for batches. Plain code from the roster, ledger, privacy map and the cloud-versus-local trial numbers; no model; never edits the roster; cloud lanes only where the trial passed (public classify: hosted Jev, then groq-gptoss20b, then local); Opus only with `hard`. One ledger row (`kind: decision`) per call. Trial tool: see [docs/route-options-trial.md](docs/route-options-trial.md). |
@@ -319,11 +320,7 @@ uv run python scripts/smoke.py ollama <your-model> --repeat 5
 
 ## Status
 
-Version 0.2. Early and small; expect changes.
-
-## License
-
-MIT, see [LICENSE](LICENSE).
+Version 0.4. Two kinds of worker, minions and agents (`gemini_agent`, a trial: see [Agents](#agents)). Early and small; expect changes.
 
 ## Agents
 
@@ -378,3 +375,7 @@ Set `MINION_ESCALATION` (inline JSON or a file path) to turn it on for `classify
 calling session applies it (see `skills/escalate/SKILL.md`). Sensitive steps stop with `[ladder: privacy]`; hard and
 soft failures are never escalated. Policy keys: `failures_per_level`, `ladder`, `budgets`, `total`. Criteria:
 `docs/escalation-criteria.md`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
