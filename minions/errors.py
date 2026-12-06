@@ -90,3 +90,23 @@ class BudgetExceeded(MinionError):
     """Escalation ladder: a level's time or token budget was already used up, so the attempt counts as a failure
     without calling a model. Counted by the ladder like a failed code check."""
     code = "MINION_BUDGET"
+
+
+class HandoffInvalid(MinionError):
+    """A handoff or result form broke the closed schema (orchestra/handoff.py)."""
+    code = "MINION_HANDOFF"
+
+
+class HandoffRefused(HandoffInvalid):
+    """A well-formed handoff the queue will not take: authority 3 (publishing stays with the human) or no fitting lane."""
+    code = "MINION_HANDOFF_REFUSED"
+
+
+class ResultRejected(HandoffInvalid):
+    """A worker's result form failed the trusted-harness rules (for example a code job with no diff or no tests)."""
+    code = "MINION_RESULT_REJECTED"
+
+
+class QueueError(MinionError):
+    """The pueue adapter could not do what was asked (pueue missing, refused, or unreadable output)."""
+    code = "MINION_QUEUE"
