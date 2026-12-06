@@ -154,7 +154,7 @@ def test_code_job_runs_tests_only_in_the_container(env, monkeypatch):
         assert "inherited-secret" not in json.dumps(c)
     assert not any(c["argv"][2:3] == ["build"] for c in fk.docker()["calls"])     # the worker never builds
     col = fk.colima()
-    assert ["start", "--profile", "henchmen", "--cpu", "2", "--memory", "2"] in col["calls"]
+    assert ["start", "--profile", "henchmen", "--cpu", "2", "--memory", "2", "--activate=false"] in col["calls"]
     assert col["calls"][-1] == ["stop", "--profile", "henchmen"] and not col["running"]["henchmen"]
     assert list(Path(cfg["sandbox"]["state_dir"], "leases").iterdir()) == []
     assert not Path(cfg["sandbox"]["state_dir"], "jobs", "job-1.json").exists()     # job context removed

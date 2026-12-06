@@ -284,8 +284,9 @@ def live_leases(sb: dict) -> list:
 def start_vm(sb: dict) -> None:
     p = sb["colima_profile"]
     try:
+        # --activate=false: never switch the user's default docker context (we always pass --context explicitly)
         r = colima(sb, "start", "--profile", p, "--cpu", str(sb["cpus"]), "--memory", str(sb["memory_gb"]),
-                   timeout=sb["start_wait_s"])
+                   "--activate=false", timeout=sb["start_wait_s"])
     except (OSError, subprocess.TimeoutExpired):
         raise WorkerFailed("sandbox_start_failed") from None
     if r.returncode != 0 or not profile_running(sb, p):
