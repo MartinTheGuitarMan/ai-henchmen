@@ -1,11 +1,44 @@
 # ai-henchmen
 
-An [MCP](https://modelcontextprotocol.io) server that lets a big model hand work down to cheaper workers. It has two kinds, told apart by one test: **who decides what happens next?**
+An [MCP](https://modelcontextprotocol.io) server that lets a big model hand work down to cheaper workers. A strong model such as Claude spends its tokens on thinking and deciding; the routine reading, labelling, extracting and checking goes to small models, mostly running on your own machine, with every answer checked in code before it comes back.
+
+It has two kinds of worker, told apart by one test: **who decides what happens next?**
 
 - **Minions** do one bounded step the caller chose (classify, extract, summarize, check a claim) on small, mostly local models. They pick no next step, and their output is checked in code. Most of this README is about them.
 - **Agents** own a goal and pick their own steps (which file to read, what to edit, when to run the tests). Their authority is **proposals only**: they work in a throwaway copy of a repo and hand back a patch. See [Agents](#agents).
 
 The chain of command is human, then agents, then minions. The project was called mcp-minions until it gained agents.
+
+## Why use it
+
+- **Keep tokens and text where they belong.** Narrow jobs do not need a frontier model. Local models cost nothing per call, and private text never leaves your machine unless you say so: every call is private by default, and cloud models are used only when the caller marks the text public (`sensitive=false`). A privacy map can tighten this per path.
+- **Trust the output without trusting the model.** The server forces schema-constrained JSON, then checks the reply in code: a label must be one of yours, extracted values and quotes must occur in the source, and numbers, dates and names in a summary must occur in the source too. A bad reply is an error with a stable code, never a guess, and nothing silently falls back to another model.
+- **Know when to use it.** `route_task` and `route_options` advise which worker (minion, script, a cheaper or stronger Claude model, or a human) should take a step, with time, cost and privacy status. A usage log and ledger show what the workers actually did.
+- **Stay in control.** Agents can only propose patches, from a clone with its remote removed, under a policy file. Nothing writes to your real repository on its own.
+
+## Quick start
+
+You need Python 3.10+, [uv](https://docs.astral.sh/uv/) and Ollama or LM Studio with a model loaded. See [Install and run](#install-and-run) for the full steps and an MCP client entry. Then, from an MCP client, a call looks like this:
+
+```text
+classify(text="The invoice is two weeks overdue.", labels=["billing", "support", "sales"])
+-> {"label": "billing"}
+```
+
+## What is in the box
+
+| Group | Tools |
+|---|---|
+| Decide about a text | `classify`, `tag`, `score`, `same`, `grounded`, `check_claims` |
+| Pull out and shorten | `extract`, `summarize`, `summarize_url`, `translate`, `ask` |
+| Safety checks before sharing | `find_sensitive`, `scan_diff`, `privacy_class_of` |
+| Git helpers | `commit_message`, `commit_message_staged`, `commit_message_files`, `commit_message_multi` |
+| Many items or files at once | `classify_batch`, `tag_batch`, `classify_file`, `extract_file`, `summarize_file`, `classify_files`, `tag_files` |
+| Advice on who should do a step | `route_task`, `route_options` |
+| Housekeeping | `minion_status`, `minion_report`, `minion_load`, `minion_unload` |
+| Agents | `gemini_agent` (trial) |
+
+The next sections describe the minions and list every tool with its inputs, outputs and checks.
 
 ## Minions
 
