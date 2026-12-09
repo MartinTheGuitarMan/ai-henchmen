@@ -384,8 +384,15 @@ SENSITIVE_RULES = (("email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
                    ("id", re.compile(r"(?<!\d)\d{9,}(?!\d)")))
 
 
+# a calendar date (YYYY-MM-DD, real month and day), with its clock time if any: digits and hyphens, but no phone number
+_ISO_DATE = re.compile(r"(?<![\d+-])(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d-])"
+                       r"(?:[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)?")
+
+
 def _rule_spans(text: str) -> dict:
-    return {(m.group(0), kind): "rule" for kind, rx in SENSITIVE_RULES for m in rx.finditer(text)}
+    undated = _ISO_DATE.sub("|", text)    # for the phone rule only; a number next to a date is still seen
+    return {(m.group(0), kind): "rule" for kind, rx in SENSITIVE_RULES
+            for m in rx.finditer(undated if kind == "phone" else text)}
 
 
 _EMAIL_SHAPE = re.compile(r"@|[\s(\[]at[\s)\]]", re.IGNORECASE)   # "@", or a spelled-out "anna at example dot org"
@@ -409,6 +416,8 @@ def find_sensitive(cfg, text: str, sensitive: bool = True) -> dict:
             raise SchemaError(f"model named a span that is not in the text: {s['text'][:60]!r}", str(out)[:200])
         if s["kind"] == "email" and not _EMAIL_SHAPE.search(s["text"]):
             continue    # small models label commit hashes and file names as email
+        if s["kind"] == "phone" and _ISO_DATE.fullmatch(s["text"].strip()):
+            continue
         spans.setdefault((s["text"], s["kind"]), "model")
     res = {"found": bool(spans), "spans": [{"text": t, "kind": k, "by": by} for (t, k), by in spans.items()]}
     return {**res, "_minion": out["_minion"]} if "_minion" in out else res

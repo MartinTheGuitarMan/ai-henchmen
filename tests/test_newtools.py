@@ -55,6 +55,31 @@ def test_find_sensitive_merges_rules_and_model(fake, cfg):
     assert any(k == "phone" for _, k, _ in got)
 
 
+@pytest.mark.parametrize("text", ["Written 2026-12-09.", "Run at 2026-12-06 10:15, again 2026-12-07T23:00:05.",
+                                  "Seeds 101, 103 (2026-12-05) and 104.", "From 2026-11-22 (2026-12-02)."])
+def test_find_sensitive_ignores_dates(fake, cfg, text):
+    reply(fake, spans=[])
+    assert tools.find_sensitive(cfg, text) == {"found": False, "spans": []}
+
+
+def test_find_sensitive_drops_date_the_model_calls_a_phone(fake, cfg):
+    reply(fake, spans=[{"text": "2026-12-09", "kind": "phone"}])
+    assert tools.find_sensitive(cfg, "Written 2026-12-09.") == {"found": False, "spans": []}
+
+
+@pytest.mark.parametrize("text, number", [
+    ("On 2026-12-09 call +46 70 123 45 67.", "+46 70 123 45 67"),
+    ("2026-12-09 070-123 45 67", "070-123 45 67"),
+    ("Ring 2026-123-4567 today.", "2026-123-4567"),
+    ("Ring +2026-12-09 55 today.", "+2026-12-09 55"),
+    ("Ring 2026-45-6789 today.", "2026-45-6789"),
+])
+def test_find_sensitive_still_finds_phones_near_or_like_dates(fake, cfg, text, number):
+    reply(fake, spans=[])
+    got = [s["text"] for s in tools.find_sensitive(cfg, text)["spans"] if s["kind"] == "phone"]
+    assert got == [number]
+
+
 def test_find_sensitive_nothing_found(fake, cfg):
     reply(fake, spans=[])
     assert tools.find_sensitive(cfg, "The weather is mild today.") == {"found": False, "spans": []}
