@@ -2,7 +2,7 @@
 
 Unattended agent jobs on one machine at night. A person approves a job file, it goes in `inbox/`, the runner runs it, the result lands in `outbox/<id>/`.
 
-Status: the pipeline is built and tested against a fake agent and a fake model server. **No real agent or model has run through it, and the sandbox has not been tested.**
+Status: tested with fakes, and run once for real (2026-12-10) with Hermes Agent and a 2-bit Qwen4-35B-A3B on a 24 GB laptop: a done job, a rejected job, a timeout and a sandbox check all behaved. The agent wrapper is host-specific and not part of this repo.
 
 ## Config
 
@@ -68,6 +68,8 @@ The header is a strict subset of YAML (`key: value` and simple lists). Unknown k
 ## Sandbox (the agent wrapper's job)
 
 The runner does **not** sandbox the agent. The `agent` command must run it so that only the job's workdir is mounted, with no credentials, and no network beyond the model server. Check that before the first unattended run: a job that tries to read outside its workdir must fail.
+
+Learned with Hermes Agent: use the Docker terminal backend with the network off and only the `terminal` and `file` toolsets; set the work folder mount in its config file (the CLI ignores the environment variable); remove its leftover containers and stop its background gateway after each job. The agent process itself still runs on the host, so the toolset limit is part of the sandbox.
 
 ## Host: macOS
 
