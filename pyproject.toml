@@ -12,6 +12,7 @@ mcp-minions = "minions.server:main"   # old name, kept so existing client entrie
 henchmen-agent = "agents.__main__:main"
 henchmen-queue = "orchestra.cli:main"
 henchmen-worker = "orchestra.worker_cli:main"
+henchmen-night = "nightshift.cli:main"
 henchmen-sandbox = "orchestra.sandbox_cli:main"
 henchmen-sandbox-test = "orchestra.sandbox:wrapper_main"   # the one command a code job's model may run
 
@@ -23,4 +24,4 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["minions", "agents", "orchestra"]
+packages = ["minions", "agents", "orchestra", "nightshift"]
