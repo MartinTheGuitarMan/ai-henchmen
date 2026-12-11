@@ -423,6 +423,10 @@ Runs approved job files unattended, for example overnight. A job is a markdown f
 
 The runner does not sandbox the agent; the agent command must (a container with no network and only the job's work folder mounted). Host-specific files (launchd, caffeinate) stay in `nightshift/host/`. See [docs/night-shift.md](docs/night-shift.md).
 
+## Pre-push check (`henchmen-scan`, opt-in)
+
+A git `pre-push` hook for public repos. Two layers: strict patterns decide and block the push (personal paths, tokens, private keys, email addresses other than GitHub no-reply and the attribution line, `.env` and key files), and `scan_diff` reports what its patterns and a local model flag but never blocks, so a model that is down cannot stop a push. It reads only what the push adds. `scripts/install_prepush_hook.sh <repo>...` installs the hook in each repo's own untracked hooks folder and leaves git config alone. `git push --no-verify` skips it and needs the owner's say-so. Run by hand with `henchmen-scan --repo . --range origin/main..HEAD`.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
