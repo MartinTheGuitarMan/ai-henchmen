@@ -13,6 +13,7 @@ henchmen-agent = "agents.__main__:main"
 henchmen-queue = "orchestra.cli:main"
 henchmen-worker = "orchestra.worker_cli:main"
 henchmen-night = "nightshift.cli:main"
+henchmen-scan = "minions.prepush:main"   # pre-push check for public repos
 henchmen-sandbox = "orchestra.sandbox_cli:main"
 henchmen-sandbox-test = "orchestra.sandbox:wrapper_main"   # the one command a code job's model may run
 
