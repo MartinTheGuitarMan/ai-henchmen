@@ -292,12 +292,13 @@ def save(path: Path, doc: dict) -> None:
 def work_machine(cfgs: list, machine: str, out: Path, tools_wanted, redo: bool, max_wait_h: float) -> None:
     for cfg in cfgs:
         path = out / f"{cfg.name}.json"
-        doc = json.loads(path.read_text()) if path.exists() and not redo else \
+        # --redo reruns only the units asked for (tools_wanted); results of other tools in the file are kept
+        doc = json.loads(path.read_text()) if path.exists() else \
             {"model": cfg.name, "backend_model": cfg.model, "cloud": cfg.cloud, "kind": cfg.kind, "machine": machine, "units": {}}
         roster, sens = single_roster(cfg), not cfg.cloud
         todo = [t for t in tools_wanted if roster.models[cfg.name].serves(SERVES[t])
                 and (cfg.kind != "decision" or t == "classify_batch")   # decision models give a label only: no quote, no evidence
-                and doc["units"].get(t, {}).get("status") != "done"]
+                and (redo or doc["units"].get(t, {}).get("status") != "done")]
         if not todo:
             continue
         we_loaded = False
