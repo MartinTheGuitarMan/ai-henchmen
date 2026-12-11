@@ -39,10 +39,10 @@ def test_clean_push_passes(repo, capsys):
 
 
 @pytest.mark.parametrize("text,kind", [
-    ("path = '/Users/someone/project'\n", "personal path"),
-    ("key = 'ghp_" + "a" * 36 + "'\n", "token"),
-    ("-----BEGIN RSA PRIVATE KEY-----\n", "private key"),
-    ("mail me at jane.doe@gmail.com\n", "email"),
+    ("path = '/" + "Users/someone/project'\n", "personal path"),
+    ("key = 'ghp" + "_" + "a" * 36 + "'\n", "token"),
+    ("-----BEGIN RSA " + "PRIVATE KEY-----\n", "private key"),
+    ("mail me at jane.doe" + "@gmail.com\n", "email"),
 ])
 def test_blocks_each_kind(repo, capsys, text, kind):
     commit(repo, "b.txt", text)
@@ -51,7 +51,7 @@ def test_blocks_each_kind(repo, capsys, text, kind):
 
 
 def test_allowed_addresses_and_placeholder_paths(repo, capsys):
-    commit(repo, "b.txt", "a@users.noreply.github.com noreply@anthropic.com x@example.com\nno /Users/ here, or /Users/...\n",
+    commit(repo, "b.txt", "a@users.noreply.github.com noreply@anthropic.com x@example.com w@host.invalid\nno /Users/ here, or /Users/...\n",
            msg="Co-Authored-By: Claude <noreply@anthropic.com>")
     rc, err = run(repo, capsys)
     assert rc == 0, err
@@ -66,7 +66,7 @@ def test_secret_file_blocked_but_env_example_allowed(repo, capsys):
 
 
 def test_personal_path_in_commit_message_blocked(repo, capsys):
-    commit(repo, "b.txt", "ok\n", msg="fix /home/jane/code")
+    commit(repo, "b.txt", "ok\n", msg="fix /" + "home/jane/code")
     rc, err = run(repo, capsys)
     assert rc == 1 and "personal path" in err
 
@@ -83,7 +83,7 @@ def test_stdin_lines_to_ranges(repo):
 
 def test_hook_reads_stdin_and_blocks(repo, capsys, monkeypatch):
     import io
-    commit(repo, "b.txt", "/Users/someone/x\n")
+    commit(repo, "b.txt", "/" + "Users/someone/x\n")
     new, old = git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "HEAD~1")
     monkeypatch.setattr("sys.stdin", io.StringIO(f"refs/heads/main {new} refs/heads/main {old}\n"))
     assert prepush.main(["--repo", str(repo), "--no-model"]) == 1

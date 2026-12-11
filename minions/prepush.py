@@ -32,7 +32,7 @@ def _email_ok(addr: str) -> bool:
     low = addr.lower()
     domain = low.rsplit("@", 1)[-1]
     return (low == "noreply@anthropic.com" or domain == "users.noreply.github.com"
-            or domain in _OK_DOMAINS or domain.endswith(".example"))
+            or domain in _OK_DOMAINS or domain.endswith((".example", ".invalid")))
 
 
 def strict_hits(rng: gitdiff.Range) -> list[dict]:
