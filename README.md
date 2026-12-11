@@ -353,7 +353,7 @@ uv run python scripts/smoke.py ollama <your-model> --repeat 5
 
 ## Status
 
-Version 0.4. Two kinds of worker, minions and agents (`gemini_agent`, a trial: see [Agents](#agents)). Early and small; expect changes.
+Version 0.4. Two kinds of worker, minions (32 MCP tools) and agents (`gemini_agent`, a trial: see [Agents](#agents); the handoff queue, worker and sandbox; the [night shift](#night-shift-henchmen-night-opt-in)). Early and small; expect changes.
 
 ## Agents
 
@@ -416,6 +416,12 @@ Set `MINION_ESCALATION` (inline JSON or a file path) to turn it on for `classify
 calling session applies it (see `skills/escalate/SKILL.md`). Sensitive steps stop with `[ladder: privacy]`; hard and
 soft failures are never escalated. Policy keys: `failures_per_level`, `ladder`, `budgets`, `total`. Criteria:
 `docs/escalation-criteria.md`.
+
+## Night shift (`henchmen-night`, opt-in)
+
+Runs approved job files unattended, for example overnight. A job is a markdown file with a small frontmatter block in `inbox/`; nothing runs without `approved_by` naming the configured approver. The runner starts the local model server, runs the configured agent command (for example Hermes Agent), stops both, and writes the result and a `status.json` (`done`, `partial`, `failed`, `timeout` or `rejected`) to `outbox/<id>/`. Silence is never success: every job gets a status. Jobs with network access are refused for now.
+
+The runner does not sandbox the agent; the agent command must (a container with no network and only the job's work folder mounted). Host-specific files (launchd, caffeinate) stay in `nightshift/host/`. See [docs/night-shift.md](docs/night-shift.md).
 
 ## License
 
